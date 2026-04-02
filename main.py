@@ -183,6 +183,7 @@ def _is_valid_sym(sym: str) -> bool:
 def fetch_tickers(base_url: str, exchange: str) -> Dict[str, dict]:
     data = _get(f"{base_url}/ticker/24hr")
     if not isinstance(data, list):
+        log.warning("%s ticker returned no data (blocked or down)", exchange)
         return {}
     out = {}
     for t in data:
@@ -190,17 +191,34 @@ def fetch_tickers(base_url: str, exchange: str) -> Dict[str, dict]:
         if not _is_valid_sym(sym):
             continue
         try:
+            price = float(t["lastPrice"])
+            if price <= 0:
+                continue
+
+            # Volume: use quoteVolume (USDT), fallback to base_vol * price
+            quote_vol = float(t.get("quoteVolume") or 0)
+            base_vol  = float(t.get("volume")      or 0)
+            vol = quote_vol if quote_vol > 1 else base_vol * price
+
+            change = float(t.get("priceChangePercent") or 0)
+            high24 = float(t.get("highPrice") or price)
+            low24  = float(t.get("lowPrice")  or price)
+
             out[sym] = {
-                "price":    float(t["lastPrice"]),
-                "vol":      float(t["quoteVolume"]),
-                "change":   float(t["priceChangePercent"]),
-                "high24":   float(t.get("highPrice", t["lastPrice"])),
-                "low24":    float(t.get("lowPrice",  t["lastPrice"])),
+                "price":    price,
+                "vol":      vol,
+                "change":   change,
+                "high24":   high24,
+                "low24":    low24,
                 "exchange": exchange,
                 "base_url": base_url,
             }
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, TypeError):
             continue
+
+    if len(out) < 100:
+        log.warning("%s: only %d valid tickers — API may be blocked or degraded",
+                    exchange, len(out))
     return out
 
 
@@ -526,17 +544,30 @@ def slow_scan(all_tickers: Dict[str, dict]):
     Scans top-volume coins for 1h candle volume spikes.
     Catches coins like STO that moved gradually over 1h.
     """
-    # Filter: must have 24h change 2-60%, min volume
+    total = len(all_tickers)
+
+    # Filter: any slight positive change + minimum volume
     candidates = [
         (sym, t) for sym, t in all_tickers.items()
-        if 2.0 <= t["change"] <= MAX_PUMP_24H
-        and t["vol"] >= MIN_VOL_24H * 1.5
+        if t["change"] >= 0.5           # lowered from 2.0 — catch early moves
+        and t["change"] <= MAX_PUMP_24H
+        and t["vol"] >= MIN_VOL_24H     # lowered: removed * 1.5
     ]
-    # Sort by volume, take top 150 (Binance first, then MEXC)
-    candidates.sort(key=lambda x: (-int(x[1]["exchange"] == "Binance"), -x[1]["vol"]))
-    candidates = candidates[:150]
 
-    log.info("slow_scan: checking %d candidates (1h klines)", len(candidates))
+    if not candidates:
+        no_vol    = sum(1 for t in all_tickers.values() if t["vol"] < MIN_VOL_24H)
+        no_change = sum(1 for t in all_tickers.values() if not (0.5 <= t["change"] <= MAX_PUMP_24H))
+        log.warning(
+            "slow_scan: 0 candidates — vol_filtered=%d  change_filtered=%d  total=%d",
+            no_vol, no_change, total
+        )
+        return
+
+    # Sort by volume: Binance first, then MEXC, top 200
+    candidates.sort(key=lambda x: (-int(x[1]["exchange"] == "Binance"), -x[1]["vol"]))
+    candidates = candidates[:200]
+
+    log.info("slow_scan: checking %d/%d candidates (1h klines)", len(candidates), total)
 
     for sym, ticker in candidates:
         _check_coin(sym, ticker, "1h", SLOW_VOL_SPIKE, SLOW_PRICE_MOVE)
