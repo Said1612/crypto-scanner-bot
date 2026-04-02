@@ -69,8 +69,9 @@ STABLECOINS = {
 SKIP_KEYWORDS = {"UP", "DOWN", "BULL", "BEAR", "3L", "3S", "2L", "2S", "HEDGE"}
 
 # ── API base URLs ──────────────────────────────────────
-# Binance Spot blocked on many cloud providers → try Futures as fallback
+# Binance: try 3 endpoints in order (Railway blocks some IPs)
 BINANCE_SPOT    = "https://api.binance.com/api/v3"
+BINANCE_DATA    = "https://data-api.binance.vision/api/v3"   # public CDN, rarely blocked
 BINANCE_FUTURES = "https://fapi.binance.com/fapi/v1"
 MEXC_BASE       = "https://api.mexc.com/api/v3"
 
