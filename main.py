@@ -69,8 +69,13 @@ STABLECOINS = {
 SKIP_KEYWORDS = {"UP", "DOWN", "BULL", "BEAR", "3L", "3S", "2L", "2S", "HEDGE"}
 
 # ── API base URLs ──────────────────────────────────────
-BINANCE_BASE = "https://api.binance.com/api/v3"
-MEXC_BASE    = "https://api.mexc.com/api/v3"
+# Binance Spot blocked on many cloud providers → try Futures as fallback
+BINANCE_SPOT    = "https://api.binance.com/api/v3"
+BINANCE_FUTURES = "https://fapi.binance.com/fapi/v1"
+MEXC_BASE       = "https://api.mexc.com/api/v3"
+
+# Lower volume threshold for MEXC (more small-caps than Binance)
+MEXC_MIN_VOL  = 50_000   # $50K minimum for MEXC coins
 
 # ══════════════════════════════════════════════════════
 #  STATE
@@ -180,27 +185,26 @@ def _is_valid_sym(sym: str) -> bool:
     return True
 
 
-def fetch_tickers(base_url: str, exchange: str) -> Dict[str, dict]:
-    data = _get(f"{base_url}/ticker/24hr")
-    if not isinstance(data, list):
-        log.warning("%s ticker returned no data (blocked or down)", exchange)
-        return {}
+def _parse_tickers(data: list, exchange: str, base_url: str,
+                   price_key="lastPrice", vol_key="quoteVolume",
+                   change_key="priceChangePercent") -> Dict[str, dict]:
+    """Parse raw ticker list into our dict format."""
     out = {}
     for t in data:
         sym = t.get("symbol", "")
         if not _is_valid_sym(sym):
             continue
         try:
-            price = float(t["lastPrice"])
+            price = float(t.get(price_key) or t.get("lastPrice") or 0)
             if price <= 0:
                 continue
 
-            # Volume: use quoteVolume (USDT), fallback to base_vol * price
-            quote_vol = float(t.get("quoteVolume") or 0)
-            base_vol  = float(t.get("volume")      or 0)
+            # Volume: quoteVolume (USDT) preferred; fallback to base_vol * price
+            quote_vol = float(t.get(vol_key)    or t.get("quoteVolume") or 0)
+            base_vol  = float(t.get("volume")   or 0)
             vol = quote_vol if quote_vol > 1 else base_vol * price
 
-            change = float(t.get("priceChangePercent") or 0)
+            change = float(t.get(change_key) or t.get("priceChangePercent") or 0)
             high24 = float(t.get("highPrice") or price)
             low24  = float(t.get("lowPrice")  or price)
 
@@ -215,10 +219,42 @@ def fetch_tickers(base_url: str, exchange: str) -> Dict[str, dict]:
             }
         except (KeyError, ValueError, TypeError):
             continue
+    return out
 
+
+def fetch_tickers_binance() -> Dict[str, dict]:
+    """Try Binance Spot first, then Futures as fallback."""
+    # Try Spot
+    data = _get(f"{BINANCE_SPOT}/ticker/24hr")
+    if isinstance(data, list) and len(data) > 100:
+        out = _parse_tickers(data, "Binance", BINANCE_SPOT)
+        log.info("Binance Spot: %d tickers", len(out))
+        return out
+
+    log.warning("Binance Spot blocked — trying Futures API...")
+
+    # Try Futures (fapi.binance.com)
+    data = _get(f"{BINANCE_FUTURES}/ticker/24hr")
+    if isinstance(data, list) and len(data) > 100:
+        # Futures uses same field names
+        out = _parse_tickers(data, "Binance", BINANCE_FUTURES)
+        log.info("Binance Futures: %d tickers", len(out))
+        return out
+
+    log.warning("Binance Futures also failed — running MEXC only")
+    return {}
+
+
+def fetch_tickers_mexc() -> Dict[str, dict]:
+    data = _get(f"{MEXC_BASE}/ticker/24hr")
+    if not isinstance(data, list):
+        log.warning("MEXC ticker returned no data")
+        return {}
+    out = _parse_tickers(data, "MEXC", MEXC_BASE)
     if len(out) < 100:
-        log.warning("%s: only %d valid tickers — API may be blocked or degraded",
-                    exchange, len(out))
+        log.warning("MEXC: only %d tickers — degraded", len(out))
+    else:
+        log.info("MEXC: %d tickers", len(out))
     return out
 
 
@@ -543,29 +579,25 @@ def slow_scan(all_tickers: Dict[str, dict]):
     """
     Scans top-volume coins for 1h candle volume spikes.
     Catches coins like STO that moved gradually over 1h.
+    NO change filter — a coin can spike from a downtrend (e.g. STO bounce).
+    Volume filter uses lower threshold for MEXC coins.
     """
     total = len(all_tickers)
 
-    # Filter: any slight positive change + minimum volume
-    candidates = [
-        (sym, t) for sym, t in all_tickers.items()
-        if t["change"] >= 0.5           # lowered from 2.0 — catch early moves
-        and t["change"] <= MAX_PUMP_24H
-        and t["vol"] >= MIN_VOL_24H     # lowered: removed * 1.5
-    ]
+    candidates = []
+    for sym, t in all_tickers.items():
+        # Use lower vol threshold for MEXC (more small-caps)
+        min_vol = MEXC_MIN_VOL if t["exchange"] == "MEXC" else MIN_VOL_24H
+        if t["vol"] < min_vol:
+            continue
+        # Skip coins that are already heavily pumped
+        if t["change"] > MAX_PUMP_24H:
+            continue
+        candidates.append((sym, t))
 
-    if not candidates:
-        no_vol    = sum(1 for t in all_tickers.values() if t["vol"] < MIN_VOL_24H)
-        no_change = sum(1 for t in all_tickers.values() if not (0.5 <= t["change"] <= MAX_PUMP_24H))
-        log.warning(
-            "slow_scan: 0 candidates — vol_filtered=%d  change_filtered=%d  total=%d",
-            no_vol, no_change, total
-        )
-        return
-
-    # Sort by volume: Binance first, then MEXC, top 200
+    # Sort: Binance first, then MEXC sorted by volume, top 300
     candidates.sort(key=lambda x: (-int(x[1]["exchange"] == "Binance"), -x[1]["vol"]))
-    candidates = candidates[:200]
+    candidates = candidates[:300]
 
     log.info("slow_scan: checking %d/%d candidates (1h klines)", len(candidates), total)
 
@@ -606,9 +638,9 @@ def main():
 
             last_fast = now
 
-            # ── Fetch all tickers ─────────────────────
-            b_tickers = fetch_tickers(BINANCE_BASE, "Binance")
-            m_tickers = fetch_tickers(MEXC_BASE,    "MEXC")
+            # ── Fetch all tickers (Binance Spot → Futures → MEXC) ─
+            b_tickers = fetch_tickers_binance()
+            m_tickers = fetch_tickers_mexc()
 
             # Merge: Binance wins for duplicate symbols
             all_t = {**m_tickers, **b_tickers}
