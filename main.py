@@ -77,7 +77,8 @@ MULTI_CONFIRM_WINDOW = 1800  # 30 min window for multi-scanner confirmation
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s  %(levelname)-7s  %(message)s",
-                    datefmt="%Y-%m-%d %H:%M:%S")
+                    datefmt="%Y-%m-%d %H:%M:%S",
+                    stream=__import__("sys").stdout)
 log = logging.getLogger("mafio")
 
 # ══════════════════════════════════════════════════════
