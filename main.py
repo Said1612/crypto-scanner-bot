@@ -42,7 +42,7 @@ TIERS = [
 FAST_TICKER_MOVE = 1.5   # 30s price delta to trigger 5m klines fetch
 FLOW_CANDLES     = 3     # candles for flow calculation
 MAX_PUMP_24H     = 60.0  # skip already-pumped coins
-LATE_ENTRY_PCT   = 0.92  # skip if price in top 8% of 24h range
+LATE_ENTRY_PCT   = 0.85  # skip if price in top 15% of 24h range
 
 MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100]
 TRACK_HOURS = 24
@@ -307,7 +307,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
     # Position from bottom (% of 24h range)
     rng = high24 - low24
     pos_from_bottom = int((price - low24) / rng * 100) if rng > 0 else 0
-    pos_ok = pos_from_bottom <= 50   # in lower half = good entry
+    pos_ok = pos_from_bottom <= 60   # in lower 60% of range = good entry
 
     # Interest / Short Squeeze detection
     if ratio >= 8.0:
@@ -436,6 +436,13 @@ def _check(sym, ticker, interval):
 
     spike, move = vol_spike_and_move(candles)
     if spike < spike_min or move < 1.5: return
+
+    # Skip late entry: big move already happened AND price near top of range
+    rng24 = ticker["high24"] - ticker["low24"]
+    pos24 = (price - ticker["low24"]) / rng24 if rng24 > 0 else 0.5
+    if move > 4.0 and pos24 > 0.70:
+        log.debug("Late-move skip %s move=%.1f%% pos=%.0f%%", sym, move, pos24*100)
+        return
 
     buy_v, sell_v = calc_flow(candles)
     if sell_v <= 0: return
