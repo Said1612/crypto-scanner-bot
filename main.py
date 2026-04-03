@@ -59,12 +59,15 @@ MEXC_BASE       = "https://api.mexc.com/api/v3"
 #  STATE
 # ══════════════════════════════════════════════════════
 
-prev_prices  : Dict[str, float] = {}
-alerted      : Dict[str, float] = {}
-tracking     : Dict[str, dict]  = {}
-last_fast    = 0.0
-last_slow    = 0.0
-signal_count = 0
+prev_prices   : Dict[str, float] = {}
+alerted       : Dict[str, float] = {}
+tracking      : Dict[str, dict]  = {}
+last_fast     = 0.0
+last_slow     = 0.0
+last_bias_log = 0.0
+signal_count  = 0
+market_bias   = 0    # -100 to +100, updated each scan
+market_cvd    = 0.0  # cumulative volume delta ($)
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -405,6 +408,11 @@ def _check(sym, ticker, interval):
 
     # Get tier thresholds based on 24h volume
     tier = get_tier(vol_24h)
+
+    # Market bias gate — like Wolf Flow
+    if not should_signal(tier["name"], market_bias):
+        log.debug("Skipped %s — bias=%d tier=%s", sym, market_bias, tier["name"])
+        return
     spike_min = tier["spike"]
     ratio_min = tier["ratio"]
     net_min   = tier["net"]
@@ -448,6 +456,85 @@ def _check(sym, ticker, interval):
     send(msg)
     log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s]",
              sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
+
+# ══════════════════════════════════════════════════════
+#  MARKET BIAS  (like Wolf Flow Market Stats)
+# ══════════════════════════════════════════════════════
+
+def calc_market_bias(all_t: dict) -> Tuple[int, float, float]:
+    """
+    Returns (bias_score, cvd, taker_buy_ratio).
+
+    bias_score : -100 (strong bear) → +100 (strong bull)
+    Combines:
+      • Market Breadth  — % coins up vs down (1h proxy via 24h change)
+      • CVD             — aggregate (buy_vol - sell_vol) across top coins
+      • Taker-buy ratio — buy_vol / total_vol
+
+    Wolf Flow Market Bias logic:
+      -100 = Strong Bear  (most coins falling, heavy selling)
+      0    = Flat / Squeeze
+      +100 = Strong Bull  (most coins rising, heavy buying)
+    """
+    up = down = flat = 0
+    total_buy = total_sell = 0.0
+
+    for t in all_t.values():
+        c = t["change"]
+        v = t["vol"]
+        # Breadth
+        if c > 1.0:   up   += 1
+        elif c < -1.0: down += 1
+        else:          flat  += 1
+        # CVD estimate: if price went up → mostly buying; down → mostly selling
+        if c > 0:
+            total_buy  += v * min(abs(c) / 10, 0.8)
+            total_sell += v * (1 - min(abs(c) / 10, 0.8))
+        else:
+            total_sell += v * min(abs(c) / 10, 0.8)
+            total_buy  += v * (1 - min(abs(c) / 10, 0.8))
+
+    breadth_total = up + down
+    if breadth_total == 0:
+        breadth_score = 0
+    else:
+        breadth_score = int((up - down) / breadth_total * 100)
+
+    total_vol = total_buy + total_sell
+    taker_buy_ratio = (total_buy / total_vol * 100) if total_vol > 0 else 50.0
+    cvd = total_buy - total_sell
+
+    # Composite score: 60% breadth + 40% taker-buy deviation from 50%
+    taker_score = int((taker_buy_ratio - 50) * 2)   # -100 to +100
+    bias_score  = int(breadth_score * 0.6 + taker_score * 0.4)
+    bias_score  = max(-100, min(100, bias_score))
+
+    return bias_score, cvd, taker_buy_ratio
+
+
+def bias_label(score: int) -> str:
+    if score >= 60:  return "🟢🟢 Strong Bull"
+    if score >= 25:  return "🟢 Bullish"
+    if score >= 5:   return "🟡 Mild Bullish"
+    if score >= -5:  return "⚪ Flat / Squeeze"
+    if score >= -25: return "🟠 Mild Bearish"
+    if score >= -60: return "🔴 Bearish"
+    return "🔴🔴 Strong Bear"
+
+
+def should_signal(tier_name: str, bias: int) -> bool:
+    """
+    Wolf Flow logic: only fire signals when market conditions allow.
+    Micro/Small caps can pump regardless of market → always allow.
+    Mid/Large caps need positive bias.
+    """
+    if tier_name in ("Micro", "Small"):
+        return bias > -70   # block only in crash conditions
+    if tier_name == "Mid":
+        return bias > -30   # need neutral or better
+    # Large cap
+    return bias > 0         # need positive bias
+
 
 # ══════════════════════════════════════════════════════
 #  FAST SCAN — 30s, 5m klines
@@ -502,7 +589,7 @@ def main():
         f"⚡ Fast scan (5m): every {FAST_SCAN_S}s\n"
         f"📊 Slow scan (1h): every {SLOW_SCAN_S//60}min\n"
         "📊 Tiers: Micro / Small / Mid / Large cap\n"
-        "🎯 Filter: IN/OUT ratio + Net flow + Volume spike\n"
+        "📈 Market Bias: Breadth + CVD + Taker-buy filter\n"
         f"🔕 Cooldown: {COOLDOWN//3600}h per coin"
     )
 
@@ -519,6 +606,15 @@ def main():
 
             log.info("Tickers: Binance=%d MEXC=%d Total=%d Tracking=%d",
                      len(b), len(m), len(all_t), len(tracking))
+
+            # ── Market Bias ───────────────────────────
+            global market_bias, market_cvd, last_bias_log
+            market_bias, market_cvd, tbr = calc_market_bias(all_t)
+            if now - last_bias_log >= 300:   # log every 5 min
+                last_bias_log = now
+                log.info("Market Bias: %+d  %s  CVD=%s  TakerBuy=%.1f%%",
+                         market_bias, bias_label(market_bias),
+                         _fv(abs(market_cvd)), tbr)
 
             check_milestones(all_t)
             fast_scan(all_t)
