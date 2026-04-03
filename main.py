@@ -212,11 +212,11 @@ def _qvol(c):
         except Exception: return 0.0
 
 def vol_spike_and_move(candles):
-    """Returns (spike_ratio, candle_move_pct)"""
-    if len(candles) < 8: return 0.0, 0.0
+    """Returns (spike_ratio, candle_move_pct, avg_vol_usdt)"""
+    if len(candles) < 8: return 0.0, 0.0, 0.0
     vols    = [_qvol(c) for c in candles]
     avg_vol = sum(vols[:-2]) / max(len(vols) - 2, 1)
-    if avg_vol <= 0: return 0.0, 0.0
+    if avg_vol <= 0: return 0.0, 0.0, 0.0
     spike = vols[-1] / avg_vol
     try:
         o  = float(candles[-1][1])
@@ -224,7 +224,7 @@ def vol_spike_and_move(candles):
         move = (cl - o) / o * 100 if o > 0 else 0.0
     except Exception:
         move = 0.0
-    return spike, move
+    return spike, move, avg_vol
 
 def calc_flow(candles):
     """Returns (buy_usdt, sell_usdt) from last FLOW_CANDLES candles"""
@@ -427,15 +427,28 @@ def _check(sym, ticker, interval):
     ratio_min = tier["ratio"]
     net_min   = tier["net"]
 
-    # Minimum absolute volume filter (avoid dust)
-    if vol_24h < 30_000: return
+    # Minimum 24h volume — ensure coin is actively traded on its exchange
+    min_vol = 2_000_000 if exchange == "Binance" else 300_000
+    if vol_24h < min_vol:
+        log.debug("Low 24h vol skip %s vol=%s [%s]", sym, _fv(vol_24h), exchange)
+        return
 
     # Fetch klines
     candles = fetch_klines(sym, base_url, interval=interval, limit=25)
     if len(candles) < 10: return
 
-    spike, move = vol_spike_and_move(candles)
+    spike, move, avg_vol = vol_spike_and_move(candles)
     if spike < spike_min or move < 1.5: return
+
+    # Minimum base liquidity — reject zombie coins with thin candles
+    # Binance 1h: avg candle must be >$50K | Binance 5m: >$5K | MEXC: >$3K
+    if interval == "1h":
+        min_candle = 50_000 if exchange == "Binance" else 8_000
+    else:
+        min_candle = 5_000  if exchange == "Binance" else 3_000
+    if avg_vol < min_candle:
+        log.debug("Zombie coin skip %s avg=%s [%s %s]", sym, _fv(avg_vol), exchange, interval)
+        return
 
     # Skip late entry: big move already happened AND price near top of range
     rng24 = ticker["high24"] - ticker["low24"]
