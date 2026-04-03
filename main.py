@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-🐺 Wolf Flow Liquidity Scanner v3.0
+🐺 MAFIO Liquidity Scanner v3.0
 Binance (Spot→Data→Futures fallback) + MEXC
-Wolf Flow style signals — EMA + Volume Spike + Flow
+MAFIO style signals — EMA + Volume Spike + Flow
 """
 
 import os, time, json, logging
@@ -91,7 +91,7 @@ log = logging.getLogger("wolf")
 # ══════════════════════════════════════════════════════
 
 S = requests.Session()
-S.headers.update({"User-Agent": "WolfFlowBot/3.0"})
+S.headers.update({"User-Agent": "MAFIO-Bot/3.0"})
 
 def _get(url, params=None, timeout=10):
     try:
@@ -300,7 +300,7 @@ def _ts():
     return now.strftime("%d %b %Y %H:%M")
 
 # ══════════════════════════════════════════════════════
-#  SIGNAL MESSAGE  (Wolf Flow style)
+#  SIGNAL MESSAGE  (MAFIO style)
 # ══════════════════════════════════════════════════════
 
 def build_signal(sym, price, change, buy_v, sell_v,
@@ -333,7 +333,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
     bias = "📈 Longs" if ratio >= 1.3 else "📉 Shorts"
 
     return (
-        f"🐺 *Wolf Flow*  🔔 Signal #{signal_count}\n"
+        f"🎯 *MAFIO*  🔔 Signal #{signal_count}\n"
         f"{'━'*22}\n"
         f"*#{base}USDT*  {ex_icon} _{exchange}_\n"
         f"💰 Price: `${_fp(price)}`\n"
@@ -352,7 +352,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
     )
 
 # ══════════════════════════════════════════════════════
-#  MILESTONE / WIN  (Wolf Flow style)
+#  MILESTONE / WIN  (MAFIO style)
 # ══════════════════════════════════════════════════════
 
 def check_milestones(all_t):
@@ -404,7 +404,7 @@ def _fire_ms(sym, ms, gain, price_now, entry, elapsed, exchange):
              sym, ms, gain, _tstr(elapsed), exchange)
 
 # ══════════════════════════════════════════════════════
-#  DAILY REPORT  (Wolf Flow style, 23:00 UTC)
+#  DAILY REPORT  (MAFIO style, 23:00 UTC)
 # ══════════════════════════════════════════════════════
 
 def maybe_send_report():
@@ -535,11 +535,11 @@ def slow_scan(all_t):
 
 def main():
     global last_fast, last_slow
-    log.info("🐺 Wolf Flow Liquidity Scanner v3.0 — starting")
+    log.info("🐺 MAFIO Liquidity Scanner v3.0 — starting")
     load_state()
 
     send(
-        "🐺 *Wolf Flow Liquidity Scanner v3.0*\n"
+        "🐺 *MAFIO Liquidity Scanner v3.0*\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
         "📡 Exchanges: *Binance* 🔷 + *MEXC* 🔶\n"
