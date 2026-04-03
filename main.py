@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-🐺 MAFIO Liquidity Scanner v3.0
-Binance (Spot→Data→Futures fallback) + MEXC
-MAFIO style signals — EMA + Volume Spike + Flow
+🎯 MAFIO Liquidity Scanner v3.1
+Binance (Spot → CDN → Futures) + MEXC
+Detects liquidity entry by tier: Micro / Small / Mid / Large cap
+Based on analysis of real Wolf Flow trades (Mar-Apr 2026)
 """
 
 import os, time, json, logging
 from datetime import datetime, timezone
 from typing import Dict, List, Tuple, Optional
-
 import requests
 
 # ══════════════════════════════════════════════════════
@@ -18,49 +18,40 @@ import requests
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 CHAT_ID        = os.getenv("CHAT_ID", "")
 GROUP_ID       = os.getenv("GROUP_ID", "")
+REDIS_URL      = os.getenv("REDIS_URL", os.getenv("UPSTASH_REDIS_REST_URL", ""))
+REDIS_TOKEN    = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
+REDIS_KEY      = "mafio_v31"
 
-REDIS_URL   = os.getenv("REDIS_URL", os.getenv("UPSTASH_REDIS_REST_URL", ""))
-REDIS_TOKEN = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
-REDIS_KEY   = "wolf_v3"
-
-# Scan intervals
-FAST_SCAN_S = 30    # every 30s — fast loop
-SLOW_SCAN_S = 300   # every 5min — 1h klines
-
+FAST_SCAN_S = 30    # every 30s
+SLOW_SCAN_S = 300   # every 5min (1h klines)
 COOLDOWN    = 7200  # 2h per coin
 
-# Fast scanner — 5m candles
-FAST_VOL_SPIKE   = 5.0
-FAST_PRICE_MOVE  = 2.0
-FAST_TICKER_MOVE = 1.5   # 30s delta to trigger klines fetch
+# ── Tier thresholds (from real trade analysis) ────────
+# Format: (24h_vol_max, vol_spike_min, flow_ratio_min, net_flow_min)
+# Micro cap  < $2M  : small moves need less liquidity → easiest to pump
+# Small cap  $2-15M : medium moves
+# Mid cap    $15-80M: larger moves
+# Large cap  > $80M : hardest to move
+TIERS = [
+    {"name": "Micro",  "vol_max": 2_000_000,  "spike": 6.0, "ratio": 2.0, "net": 15_000},
+    {"name": "Small",  "vol_max": 15_000_000, "spike": 5.0, "ratio": 1.8, "net": 40_000},
+    {"name": "Mid",    "vol_max": 80_000_000, "spike": 4.0, "ratio": 1.6, "net": 150_000},
+    {"name": "Large",  "vol_max": 9e99,        "spike": 3.0, "ratio": 1.5, "net": 500_000},
+]
 
-# Slow scanner — 1h candles
-SLOW_VOL_SPIKE  = 3.0
-SLOW_PRICE_MOVE = 3.0
+FAST_TICKER_MOVE = 1.5   # 30s price delta to trigger 5m klines fetch
+FLOW_CANDLES     = 3     # candles for flow calculation
+MAX_PUMP_24H     = 60.0  # skip already-pumped coins
+LATE_ENTRY_PCT   = 0.85  # skip if price in top 15% of 24h range
 
-# Flow
-FLOW_RATIO   = 1.3
-FLOW_CANDLES = 3
-
-# Filters
-MIN_VOL_BINANCE = 500_000
-MIN_VOL_MEXC    = 50_000
-MAX_PUMP_24H    = 60.0
-LATE_ENTRY_PCT  = 0.85
-
-# Milestones  (first = WIN confirmed)
 MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100]
 TRACK_HOURS = 24
-
-# Daily report UTC hour
-REPORT_HOUR = 23
 
 STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT"}
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE"}
 
-# Binance: 3 endpoints tried in order
 BINANCE_SPOT    = "https://api.binance.com/api/v3"
-BINANCE_DATA    = "https://data-api.binance.vision/api/v3"  # CDN, rarely blocked
+BINANCE_DATA    = "https://data-api.binance.vision/api/v3"
 BINANCE_FUTURES = "https://fapi.binance.com/fapi/v1"
 MEXC_BASE       = "https://api.mexc.com/api/v3"
 
@@ -68,14 +59,12 @@ MEXC_BASE       = "https://api.mexc.com/api/v3"
 #  STATE
 # ══════════════════════════════════════════════════════
 
-prev_prices : Dict[str, float] = {}
-alerted     : Dict[str, float] = {}
-tracking    : Dict[str, dict]  = {}   # sym → {entry, t0, hit, max, exchange, peak_time}
-
-last_fast       = 0.0
-last_slow       = 0.0
-last_report_day = -1
-signal_count    = 0
+prev_prices  : Dict[str, float] = {}
+alerted      : Dict[str, float] = {}
+tracking     : Dict[str, dict]  = {}
+last_fast    = 0.0
+last_slow    = 0.0
+signal_count = 0
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -84,14 +73,14 @@ signal_count    = 0
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s  %(levelname)-7s  %(message)s",
                     datefmt="%Y-%m-%d %H:%M:%S")
-log = logging.getLogger("wolf")
+log = logging.getLogger("mafio")
 
 # ══════════════════════════════════════════════════════
 #  HTTP
 # ══════════════════════════════════════════════════════
 
 S = requests.Session()
-S.headers.update({"User-Agent": "MAFIO-Bot/3.0"})
+S.headers.update({"User-Agent": "MAFIO-Bot/3.1"})
 
 def _get(url, params=None, timeout=10):
     try:
@@ -107,8 +96,7 @@ def _get(url, params=None, timeout=10):
 # ══════════════════════════════════════════════════════
 
 def _redis(method, path, body=None):
-    if not REDIS_URL or not REDIS_TOKEN:
-        return None
+    if not REDIS_URL or not REDIS_TOKEN: return None
     try:
         url = REDIS_URL.rstrip("/") + path
         h   = {"Authorization": f"Bearer {REDIS_TOKEN}"}
@@ -116,17 +104,15 @@ def _redis(method, path, body=None):
               else S.post(url, headers=h, json=body, timeout=5)
         return r.json()
     except Exception as e:
-        log.debug("Redis: %s", e)
-        return None
+        log.debug("Redis: %s", e); return None
 
 def save_state():
     if not REDIS_URL: return
-    state = {
-        "alerted":  dict(alerted),
-        "tracking": {k: {**v, "hit": list(v["hit"])} for k, v in tracking.items()},
-        "signal_count": signal_count,
-    }
-    _redis("POST", f"/set/{REDIS_KEY}", {"value": json.dumps(state)})
+    _redis("POST", f"/set/{REDIS_KEY}", {"value": json.dumps({
+        "alerted":       dict(alerted),
+        "tracking":      {k: {**v, "hit": list(v["hit"])} for k, v in tracking.items()},
+        "signal_count":  signal_count,
+    })})
 
 def load_state():
     global alerted, tracking, signal_count
@@ -140,10 +126,10 @@ def load_state():
         for k, v in s.get("tracking", {}).items():
             v["hit"] = set(v.get("hit", []))
             tracking[k] = v
-        log.info("State loaded: alerted=%d  tracking=%d  signals=%d",
+        log.info("State: alerted=%d tracking=%d signals=%d",
                  len(alerted), len(tracking), signal_count)
     except Exception as e:
-        log.warning("State load failed: %s", e)
+        log.warning("State load: %s", e)
 
 # ══════════════════════════════════════════════════════
 #  DATA FETCHING
@@ -160,7 +146,7 @@ def _valid(sym):
 def _parse(data, exchange, base_url):
     out = {}
     for t in data:
-        sym = t.get("symbol","")
+        sym = t.get("symbol", "")
         if not _valid(sym): continue
         try:
             price = float(t.get("lastPrice") or 0)
@@ -184,29 +170,29 @@ def _parse(data, exchange, base_url):
 def fetch_binance():
     for url, label in [
         (BINANCE_SPOT,    "Spot"),
-        (BINANCE_DATA,    "Data CDN"),
+        (BINANCE_DATA,    "CDN"),
         (BINANCE_FUTURES, "Futures"),
     ]:
         data = _get(f"{url}/ticker/24hr")
         if isinstance(data, list) and len(data) > 100:
             out = _parse(data, "Binance", url)
-            log.info("Binance %s: %d tickers", label, len(out))
+            log.info("Binance %s: %d", label, len(out))
             return out
-        log.warning("Binance %s blocked/failed", label)
-    log.warning("All Binance endpoints failed — MEXC only")
+        log.warning("Binance %s failed", label)
+    log.warning("All Binance endpoints failed")
     return {}
 
 def fetch_mexc():
     data = _get(f"{MEXC_BASE}/ticker/24hr")
     if not isinstance(data, list):
-        log.warning("MEXC: no data")
-        return {}
+        log.warning("MEXC: no data"); return {}
     out = _parse(data, "MEXC", MEXC_BASE)
-    log.info("MEXC: %d tickers", len(out))
+    log.info("MEXC: %d", len(out))
     return out
 
 def fetch_klines(sym, base_url, interval="5m", limit=25):
-    data = _get(f"{base_url}/klines", {"symbol": sym, "interval": interval, "limit": limit})
+    data = _get(f"{base_url}/klines",
+                {"symbol": sym, "interval": interval, "limit": limit})
     return data if isinstance(data, list) else []
 
 # ══════════════════════════════════════════════════════
@@ -215,26 +201,28 @@ def fetch_klines(sym, base_url, interval="5m", limit=25):
 
 def _qvol(c):
     try:
-        v = float(c[7]); return v if v > 0 else float(c[5])*float(c[4])
+        v = float(c[7]); return v if v > 0 else float(c[5]) * float(c[4])
     except Exception:
-        try: return float(c[5])*float(c[4])
+        try: return float(c[5]) * float(c[4])
         except Exception: return 0.0
 
 def vol_spike_and_move(candles):
+    """Returns (spike_ratio, candle_move_pct)"""
     if len(candles) < 8: return 0.0, 0.0
-    vols     = [_qvol(c) for c in candles]
-    last_vol = vols[-1]
-    avg_vol  = sum(vols[:-2]) / max(len(vols)-2, 1)
+    vols    = [_qvol(c) for c in candles]
+    avg_vol = sum(vols[:-2]) / max(len(vols) - 2, 1)
     if avg_vol <= 0: return 0.0, 0.0
-    spike = last_vol / avg_vol
+    spike = vols[-1] / avg_vol
     try:
-        o = float(candles[-1][1]); cl = float(candles[-1][4])
+        o  = float(candles[-1][1])
+        cl = float(candles[-1][4])
         move = (cl - o) / o * 100 if o > 0 else 0.0
     except Exception:
         move = 0.0
     return spike, move
 
 def calc_flow(candles):
+    """Returns (buy_usdt, sell_usdt) from last FLOW_CANDLES candles"""
     buy = sell = 0.0
     for c in candles[-FLOW_CANDLES:]:
         try:
@@ -242,25 +230,24 @@ def calc_flow(candles):
             vol = _qvol(c)
             rng = h - lo
             b   = (cl - lo) / rng if rng > 0 else 0.5
-            buy += vol * b; sell += vol * (1-b)
+            buy += vol * b; sell += vol * (1 - b)
         except Exception:
             continue
     return buy, sell
 
 def calc_ema(closes, period):
-    if len(closes) < period: return closes[-1] if closes else 0.0
-    k, ema = 2/(period+1), closes[0]
+    if not closes: return 0.0
+    k, ema = 2 / (period + 1), closes[0]
     for p in closes[1:]:
-        ema = p * k + ema * (1-k)
+        ema = p * k + ema * (1 - k)
     return ema
 
-def ema_alignment(candles):
-    """Returns (ema5, ema10, ema20, bullish_bool)"""
-    closes = [float(c[4]) for c in candles]
-    e5  = calc_ema(closes, 5)
-    e10 = calc_ema(closes, 10)
-    e20 = calc_ema(closes, 20)
-    return e5, e10, e20, (e5 > e10 > e20)
+def get_tier(vol_24h):
+    """Return matching tier config based on 24h volume"""
+    for tier in TIERS:
+        if vol_24h <= tier["vol_max"]:
+            return tier
+    return TIERS[-1]
 
 def is_late(price, h24, l24):
     rng = h24 - l24
@@ -282,7 +269,7 @@ def send(text):
                    json={"chat_id": cid, "text": text, "parse_mode": "Markdown"},
                    timeout=10)
         except Exception as e:
-            log.error("Telegram: %s", e)
+            log.error("TG: %s", e)
 
 def _fv(v):
     if v >= 1e6:  return f"{v/1e6:.1f}M$"
@@ -296,15 +283,14 @@ def _fp(p):
     return f"{p:.8f}"
 
 def _ts():
-    now = datetime.now(timezone.utc)
-    return now.strftime("%d %b %Y %H:%M")
+    return datetime.now(timezone.utc).strftime("%d %b %Y %H:%M")
 
 # ══════════════════════════════════════════════════════
-#  SIGNAL MESSAGE  (MAFIO style)
+#  SIGNAL MESSAGE
 # ══════════════════════════════════════════════════════
 
 def build_signal(sym, price, change, buy_v, sell_v,
-                 spike, move_1h, exchange, ema_bull):
+                 spike, move, exchange, tier_name, ema_bull):
     global signal_count
     signal_count += 1
 
@@ -319,27 +305,27 @@ def build_signal(sym, price, change, buy_v, sell_v,
     elif spike >= 5: vol_lbl = "⚡ High"
     else:            vol_lbl = "📊 Medium"
 
-    # Interest (proxy from price position in 24h range via change)
+    # Interest proxy
     if change >= 5:   interest = "Bullish 🟢"
     elif change <= 0: interest = "Bearish 🔴"
     else:             interest = "Neutral ⚪"
 
-    # Funding proxy from EMA + flow
-    if ema_bull and ratio >= 1.5:  funding = "Bullish 🟢"
+    # Funding proxy
+    if ema_bull and ratio >= 1.8:  funding = "Bullish 🟢"
     elif ratio < 1.0:              funding = "Bearish 🔴"
     else:                          funding = "Neutral ⚪"
 
-    # Longs vs Shorts
     bias = "📈 Longs" if ratio >= 1.3 else "📉 Shorts"
 
     return (
         f"🎯 *MAFIO*  🔔 Signal #{signal_count}\n"
-        f"{'━'*22}\n"
+        f"{'━' * 22}\n"
         f"*#{base}USDT*  {ex_icon} _{exchange}_\n"
         f"💰 Price: `${_fp(price)}`\n"
-        f"📈 1h Move: `+{move_1h:.2f}%`\n"
+        f"📈 1h Move: `+{move:.2f}%`\n"
         f"\n"
-        f"Volume: {vol_lbl}\n"
+        f"Volume: {vol_lbl}  `{spike:.1f}×`\n"
+        f"Tier: {tier_name} cap\n"
         f"Interest: {interest}\n"
         f"1h Flow:\n"
         f"  ▶️ In:  `{_fv(buy_v)}`\n"
@@ -352,144 +338,116 @@ def build_signal(sym, price, change, buy_v, sell_v,
     )
 
 # ══════════════════════════════════════════════════════
-#  MILESTONE / WIN  (MAFIO style)
+#  MILESTONES
 # ══════════════════════════════════════════════════════
 
 def check_milestones(all_t):
     now, expired = time.time(), []
-    for sym, info in tracking.items():
+    for sym, info in list(tracking.items()):
         if now - info["t0"] > TRACK_HOURS * 3600:
             expired.append(sym); continue
         t = all_t.get(sym)
         if not t: continue
         gain = (t["price"] - info["entry"]) / info["entry"] * 100.0
         if gain > info.get("max", 0.0):
-            info["max"]  = gain
-            info["peak_time"] = int(now - info["t0"])
+            info["max"] = gain
         for ms in MILESTONES:
             if ms not in info["hit"] and gain >= ms:
                 info["hit"].add(ms)
                 _fire_ms(sym, ms, gain, t["price"], info["entry"],
                          int(now - info["t0"]), info["exchange"])
     for s in expired:
-        del tracking[s]
+        tracking.pop(s, None)
 
-def _tstr(elapsed):
-    elapsed = max(elapsed, 0)
-    if elapsed >= 3600: return f"{elapsed//3600}h {(elapsed%3600)//60}m"
-    if elapsed >= 60:   return f"{elapsed//60}m {elapsed%60}s"
-    return f"{elapsed}s"
+def _tstr(e):
+    e = max(e, 0)
+    if e >= 3600: return f"{e//3600}h {(e%3600)//60}m"
+    if e >= 60:   return f"{e//60}m {e%60}s"
+    return f"{e}s"
 
-def _fire_ms(sym, ms, gain, price_now, entry, elapsed, exchange):
+def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
     base    = sym[:-4]
     ex_icon = "🔶" if exchange == "MEXC" else "🔷"
-
-    if ms == 2:   # first milestone = WIN confirmed
-        icon = "✅"
+    if ms == 2:
+        icon  = "✅"
         title = f"*{base}USDT*  WIN confirmed  +{ms}% reached"
     elif ms >= 50: icon, title = "🚀", f"*{base}USDT*  +{ms}% milestone reached"
-    elif ms >= 25: icon, title = "🔥", f"*{base}USDT*  +{ms}% milestone reached"
-    elif ms >= 10: icon, title = "📈", f"*{base}USDT*  +{ms}% milestone reached"
+    elif ms >= 10: icon, title = "🔥", f"*{base}USDT*  +{ms}% milestone reached"
     else:          icon, title = "📈", f"*{base}USDT*  +{ms}% milestone reached"
 
     send(
         f"{icon} {title}\n"
         f"📊 Max gain:   +{gain:.2f}%\n"
-        f"💰 Price now:  ${_fp(price_now)}\n"
+        f"💰 Price now:  ${_fp(now_price)}\n"
         f"🏁 Entry:      ${_fp(entry)}\n"
         f"⏱ Achieved in: {_tstr(elapsed)}\n"
         f"{ex_icon} {exchange}"
     )
-    log.info("MS  %-14s +%d%%  max=+%.2f%%  in %s  [%s]",
+    log.info("MS %-14s +%d%% max=+%.2f%% in %s [%s]",
              sym, ms, gain, _tstr(elapsed), exchange)
-
-# ══════════════════════════════════════════════════════
-#  DAILY REPORT  (MAFIO style, 23:00 UTC)
-# ══════════════════════════════════════════════════════
-
-def maybe_send_report():
-    global last_report_day
-    now = datetime.now(timezone.utc)
-    if now.hour != REPORT_HOUR: return
-    if now.day == last_report_day: return
-    last_report_day = now.day
-    _send_report(now)
-
-def _send_report(now):
-    total   = len(tracking)
-    if total == 0: return
-
-    success  = [info for info in tracking.values() if info.get("max", 0) >= 2.0]
-    miss     = [info for info in tracking.values() if info.get("max", 0) < 2.0]
-    avg_peak = sum(i.get("max",0) for i in tracking.values()) / total if total else 0
-
-    lines = [
-        f"📊 *Daily Symbol Report*",
-        f"{now.strftime('%d %b %Y')} UTC",
-        "━" * 25,
-        f"🔔 Active  ({total} symbols)",
-        f"   ✅ {len(success)} success  ❌ {len(miss)} miss   avg peak +{avg_peak:.2f}%",
-    ]
-
-    # Top performers
-    sorted_t = sorted(tracking.items(), key=lambda x: -x[1].get("max",0))
-    for sym, info in sorted_t[:15]:
-        mx  = info.get("max", 0)
-        ep  = _fp(info["entry"])
-        pt  = _tstr(info.get("peak_time", 0))
-        lines.append(f"  🏆 {sym}  entry ${ep}  max +{mx:.2f}%  ⏱ {pt}")
-
-    lines.append("━" * 25)
-    lines.append("Report sent daily at 23:00 UTC")
-    send("\n".join(lines))
-    log.info("Daily report sent: total=%d success=%d miss=%d", total, len(success), len(miss))
 
 # ══════════════════════════════════════════════════════
 #  CORE CHECK
 # ══════════════════════════════════════════════════════
 
-def _check(sym, ticker, interval, spike_min, move_min):
+def _check(sym, ticker, interval):
     now      = time.time()
     price    = ticker["price"]
-    vol      = ticker["vol"]
+    vol_24h  = ticker["vol"]
     change   = ticker["change"]
     exchange = ticker["exchange"]
     base_url = ticker["base_url"]
 
-    min_vol = MIN_VOL_MEXC if exchange == "MEXC" else MIN_VOL_BINANCE
-    if vol < min_vol: return
+    # Skip already pumped or late entry
     if change > MAX_PUMP_24H: return
     if is_late(price, ticker["high24"], ticker["low24"]): return
     if now - alerted.get(sym, 0) < COOLDOWN: return
 
+    # Get tier thresholds based on 24h volume
+    tier = get_tier(vol_24h)
+    spike_min = tier["spike"]
+    ratio_min = tier["ratio"]
+    net_min   = tier["net"]
+
+    # Minimum absolute volume filter (avoid dust)
+    if vol_24h < 30_000: return
+
+    # Fetch klines
     candles = fetch_klines(sym, base_url, interval=interval, limit=25)
     if len(candles) < 10: return
 
     spike, move = vol_spike_and_move(candles)
-    if spike < spike_min or move < move_min: return
+    if spike < spike_min or move < 1.5: return
 
     buy_v, sell_v = calc_flow(candles)
-    if sell_v <= 0 or (buy_v/sell_v) < FLOW_RATIO: return
+    if sell_v <= 0: return
+    ratio = buy_v / sell_v
+    net   = buy_v - sell_v
 
-    _, _, _, ema_bull = ema_alignment(candles)
+    if ratio < ratio_min: return
+    if net   < net_min:   return
 
-    # Record signal
+    # EMA alignment
+    closes   = [float(c[4]) for c in candles]
+    e5, e10, e20 = calc_ema(closes, 5), calc_ema(closes, 10), calc_ema(closes, 20)
+    ema_bull = e5 > e10 > e20
+
+    # Fire
     alerted[sym] = now
     tracking[sym] = {
-        "entry":     price,
-        "t0":        now,
-        "hit":       set(),
-        "max":       0.0,
-        "peak_time": 0,
-        "exchange":  exchange,
+        "entry":    price,
+        "t0":       now,
+        "hit":      set(),
+        "max":      0.0,
+        "exchange": exchange,
     }
     save_state()
 
     msg = build_signal(sym, price, change, buy_v, sell_v,
-                       spike, move, exchange, ema_bull)
+                       spike, move, exchange, tier["name"], ema_bull)
     send(msg)
-    log.info("SIGNAL  %-14s spike=%.1fx  move=+%.1f%%  flow=%.1fx  [%s %s]",
-             sym, spike, move, buy_v/max(sell_v,1), exchange, interval)
+    log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s]",
+             sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
 
 # ══════════════════════════════════════════════════════
 #  FAST SCAN — 30s, 5m klines
@@ -508,7 +466,7 @@ def fast_scan(all_t):
     if not movers: return
     movers.sort(key=lambda x: -x[1])
     for sym, _, ticker in movers[:30]:
-        _check(sym, ticker, "5m", FAST_VOL_SPIKE, FAST_PRICE_MOVE)
+        _check(sym, ticker, "5m")
         time.sleep(0.05)
 
 # ══════════════════════════════════════════════════════
@@ -516,17 +474,15 @@ def fast_scan(all_t):
 # ══════════════════════════════════════════════════════
 
 def slow_scan(all_t):
-    candidates = []
-    for sym, t in all_t.items():
-        min_vol = MIN_VOL_MEXC if t["exchange"] == "MEXC" else MIN_VOL_BINANCE
-        if t["vol"] < min_vol: continue
-        if t["change"] > MAX_PUMP_24H: continue
-        candidates.append((sym, t))
-    candidates.sort(key=lambda x: (-int(x[1]["exchange"]=="Binance"), -x[1]["vol"]))
+    candidates = [
+        (sym, t) for sym, t in all_t.items()
+        if t["vol"] >= 30_000 and t["change"] <= MAX_PUMP_24H
+    ]
+    candidates.sort(key=lambda x: (-int(x[1]["exchange"] == "Binance"), -x[1]["vol"]))
     candidates = candidates[:300]
-    log.info("slow_scan: %d/%d candidates", len(candidates), len(all_t))
+    log.info("slow_scan: %d/%d candidates (1h)", len(candidates), len(all_t))
     for sym, ticker in candidates:
-        _check(sym, ticker, "1h", SLOW_VOL_SPIKE, SLOW_PRICE_MOVE)
+        _check(sym, ticker, "1h")
         time.sleep(0.08)
 
 # ══════════════════════════════════════════════════════
@@ -535,18 +491,18 @@ def slow_scan(all_t):
 
 def main():
     global last_fast, last_slow
-    log.info("🐺 MAFIO Liquidity Scanner v3.0 — starting")
+    log.info("🎯 MAFIO Liquidity Scanner v3.1 — starting")
     load_state()
 
     send(
-        "🐺 *MAFIO Liquidity Scanner v3.0*\n"
+        "🎯 *MAFIO Liquidity Scanner v3.1*\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
         "📡 Exchanges: *Binance* 🔷 + *MEXC* 🔶\n"
-        f"⚡ Fast scan (5m):  every {FAST_SCAN_S}s\n"
-        f"📊 Slow scan (1h):  every {SLOW_SCAN_S//60}min\n"
-        "📈 EMA5 > EMA10 > EMA20 confirmation\n"
-        "🎯 Pattern: Volume spike + Flow + EMA\n"
+        f"⚡ Fast scan (5m): every {FAST_SCAN_S}s\n"
+        f"📊 Slow scan (1h): every {SLOW_SCAN_S//60}min\n"
+        "📊 Tiers: Micro / Small / Mid / Large cap\n"
+        "🎯 Filter: IN/OUT ratio + Net flow + Volume spike\n"
         f"🔕 Cooldown: {COOLDOWN//3600}h per coin"
     )
 
@@ -561,12 +517,11 @@ def main():
             m = fetch_mexc()
             all_t = {**m, **b}
 
-            log.info("Tickers: Binance=%d  MEXC=%d  Total=%d  Tracking=%d",
+            log.info("Tickers: Binance=%d MEXC=%d Total=%d Tracking=%d",
                      len(b), len(m), len(all_t), len(tracking))
 
             check_milestones(all_t)
             fast_scan(all_t)
-            maybe_send_report()
 
             if now - last_slow >= SLOW_SCAN_S:
                 last_slow = now
@@ -575,7 +530,7 @@ def main():
         except KeyboardInterrupt:
             log.info("Stopped."); break
         except Exception as e:
-            log.error("Loop error: %s", e, exc_info=True)
+            log.error("Loop: %s", e, exc_info=True)
             time.sleep(5)
 
 if __name__ == "__main__":
