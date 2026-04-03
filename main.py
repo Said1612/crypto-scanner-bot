@@ -42,7 +42,7 @@ TIERS = [
 FAST_TICKER_MOVE = 1.5   # 30s price delta to trigger 5m klines fetch
 FLOW_CANDLES     = 3     # candles for flow calculation
 MAX_PUMP_24H     = 60.0  # skip already-pumped coins
-LATE_ENTRY_PCT   = 0.85  # skip if price in top 15% of 24h range
+LATE_ENTRY_PCT   = 0.92  # skip if price in top 8% of 24h range
 
 MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100]
 TRACK_HOURS = 24
@@ -68,6 +68,8 @@ last_bias_log = 0.0
 signal_count  = 0
 market_bias   = 0    # -100 to +100, updated each scan
 market_cvd    = 0.0  # cumulative volume delta ($)
+_multi_confirm       : Dict[str, dict] = {}   # {sym: {"count": N, "scanners": [], "last_time": ts}}
+MULTI_CONFIRM_WINDOW = 1800  # 30 min window for multi-scanner confirmation
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -293,51 +295,59 @@ def _ts():
 # ══════════════════════════════════════════════════════
 
 def build_signal(sym, price, change, buy_v, sell_v,
-                 spike, move, exchange, tier_name, ema_bull):
+                 spike, move, exchange, tier_name, ema_bull,
+                 high24=0.0, low24=0.0, badge="🔔1"):
     global signal_count
     signal_count += 1
 
-    base    = sym[:-4]
-    net     = buy_v - sell_v
-    ratio   = buy_v / sell_v if sell_v > 0 else 99.0
-    ex_icon = "🔶" if exchange == "MEXC" else "🔷"
+    base  = sym[:-4]
+    net   = buy_v - sell_v
+    ratio = buy_v / sell_v if sell_v > 0 else 99.0
 
-    # Volume label
-    if spike >= 15: vol_lbl = "💥 Explosive"
-    elif spike >= 8: vol_lbl = "🔥 Very High"
-    elif spike >= 5: vol_lbl = "⚡ High"
-    else:            vol_lbl = "📊 Medium"
+    # Position from bottom (% of 24h range)
+    rng = high24 - low24
+    pos_from_bottom = int((price - low24) / rng * 100) if rng > 0 else 0
+    pos_ok = pos_from_bottom <= 50   # in lower half = good entry
 
-    # Interest proxy
-    if change >= 5:   interest = "Bullish 🟢"
-    elif change <= 0: interest = "Bearish 🔴"
-    else:             interest = "Neutral ⚪"
+    # Interest / Short Squeeze detection
+    if ratio >= 8.0:
+        interest = "🔥 High Short Squeeze Risk 🧨"
+        int_icon = "🟡"
+    elif ratio >= 4.0:
+        interest = "⚡ Squeeze Risk"
+        int_icon = "🟡"
+    elif ratio >= 2.5:
+        interest = "🟢 Bullish Flow"
+        int_icon = "🟢"
+    else:
+        interest = "⚪ Neutral"
+        int_icon = "⚪"
 
-    # Funding proxy
-    if ema_bull and ratio >= 1.8:  funding = "Bullish 🟢"
-    elif ratio < 1.0:              funding = "Bearish 🔴"
-    else:                          funding = "Neutral ⚪"
+    # Exchange footer
+    ex_note = "MEXC" if exchange == "MEXC" else "Binance"
 
-    bias = "📈 Longs" if ratio >= 1.3 else "📉 Shorts"
+    pos_icon = "✅" if pos_ok else "⚠️"
 
     return (
-        f"🎯 *MAFIO*  🔔 Signal #{signal_count}\n"
-        f"{'━' * 22}\n"
-        f"*#{base}USDT*  {ex_icon} _{exchange}_\n"
+        f"{'━' * 20}\n"
+        f"💀 *MAFIO SNIPER 15.2* 📡\n"
+        f"\n"
+        f"🆕 *#{base}* 💀 · Signal #{signal_count} {badge}\n"
         f"💰 Price: `${_fp(price)}`\n"
-        f"📈 1h Move: `+{move:.2f}%`\n"
+        f"📈 1h Move: `+{move:.2f}%` ⚡\n"
+        f"📍 Position: `%{pos_from_bottom} from Bottom` {pos_icon}\n"
         f"\n"
-        f"Volume: {vol_lbl}  `{spike:.1f}×`\n"
-        f"Tier: {tier_name} cap\n"
-        f"Interest: {interest}\n"
-        f"1h Flow:\n"
-        f"  ▶️ In:  `{_fv(buy_v)}`\n"
-        f"  ◀️ Out: `{_fv(sell_v)}`\n"
-        f"  ⚡ Net: `+{_fv(net)}`\n"
-        f"Funding: {funding}\n"
-        f"{bias}\n"
+        f"⚡ Volume: `{spike:.1f}x` above avg\n"
+        f"{int_icon} Interest: {interest}\n"
+        f"📊 Ratio: `{ratio:.1f}x` 🔥\n"
+        f"💹 1h Flow:\n"
+        f"  📥 In:  `{_fv(buy_v)}`\n"
+        f"  📤 Out: `{_fv(sell_v)}`\n"
+        f"  ▲ Net: `+{_fv(net)}` ✅\n"
         f"\n"
-        f"🕐 {_ts()}"
+        f"🕐 {_ts()} UTC\n"
+        f"{'━' * 20}\n"
+        f"⚠️ اقتناص لحظي - تم رصد انفجار سيولة على {ex_note}! 🚀"
     )
 
 # ══════════════════════════════════════════════════════
@@ -363,9 +373,9 @@ def check_milestones(all_t):
         tracking.pop(s, None)
 
 def _tstr(e):
+    """Wolf Flow style: always show minutes (e.g. 566m)"""
     e = max(e, 0)
-    if e >= 3600: return f"{e//3600}h {(e%3600)//60}m"
-    if e >= 60:   return f"{e//60}m {e%60}s"
+    if e >= 60: return f"{e // 60}m"
     return f"{e}s"
 
 def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
@@ -440,6 +450,10 @@ def _check(sym, ticker, interval):
     e5, e10, e20 = calc_ema(closes, 5), calc_ema(closes, 10), calc_ema(closes, 20)
     ema_bull = e5 > e10 > e20
 
+    # Multi-scanner confirmation badge
+    scanner = "fast" if interval == "5m" else "slow"
+    _, badge = _register_confirm(sym, scanner)
+
     # Fire
     alerted[sym] = now
     tracking[sym] = {
@@ -452,7 +466,9 @@ def _check(sym, ticker, interval):
     save_state()
 
     msg = build_signal(sym, price, change, buy_v, sell_v,
-                       spike, move, exchange, tier["name"], ema_bull)
+                       spike, move, exchange, tier["name"], ema_bull,
+                       high24=ticker["high24"], low24=ticker["low24"],
+                       badge=badge)
     send(msg)
     log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s]",
              sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
@@ -536,6 +552,28 @@ def should_signal(tier_name: str, bias: int) -> bool:
     return bias > 0         # need positive bias
 
 
+def _register_confirm(sym, scanner_name):
+    # type: (str, str) -> tuple
+    """
+    Track how many different scanners fired for a coin in the last 30 min.
+    Returns (count, badge_string) where badge shows 🔔 per scanner up to 3.
+    E.g. count=2 → 🔔🔔2 means both fast + slow scan confirmed the signal.
+    """
+    global _multi_confirm
+    now   = time.time()
+    entry = _multi_confirm.get(sym)
+    if not entry or (now - entry["last_time"]) > MULTI_CONFIRM_WINDOW:
+        _multi_confirm[sym] = {"count": 0, "scanners": [], "last_time": now}
+        entry = _multi_confirm[sym]
+    if scanner_name not in entry["scanners"]:
+        entry["count"]   += 1
+        entry["scanners"].append(scanner_name)
+        entry["last_time"] = now
+    c     = entry["count"]
+    badge = "🔔" * min(c, 3) + str(c)
+    return c, badge
+
+
 # ══════════════════════════════════════════════════════
 #  FAST SCAN — 30s, 5m klines
 # ══════════════════════════════════════════════════════
@@ -615,6 +653,13 @@ def main():
                 log.info("Market Bias: %+d  %s  CVD=%s  TakerBuy=%.1f%%",
                          market_bias, bias_label(market_bias),
                          _fv(abs(market_cvd)), tbr)
+
+            # Cleanup stale multi-confirm entries once per hour
+            if int(now) % 3600 < 35:
+                _old = [k for k, v in _multi_confirm.items()
+                        if now - v["last_time"] > MULTI_CONFIRM_WINDOW]
+                for k in _old:
+                    _multi_confirm.pop(k, None)
 
             check_milestones(all_t)
             fast_scan(all_t)
