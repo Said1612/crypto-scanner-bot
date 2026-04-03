@@ -35,8 +35,8 @@ COOLDOWN    = 7200  # 2h per coin
 TIERS = [
     {"name": "Micro",  "vol_max": 2_000_000,  "spike": 6.0, "ratio": 2.0, "net": 15_000},
     {"name": "Small",  "vol_max": 15_000_000, "spike": 5.0, "ratio": 1.8, "net": 40_000},
-    {"name": "Mid",    "vol_max": 80_000_000, "spike": 4.0, "ratio": 1.6, "net": 150_000},
-    {"name": "Large",  "vol_max": 9e99,        "spike": 3.0, "ratio": 1.5, "net": 500_000},
+    {"name": "Mid",    "vol_max": 80_000_000, "spike": 5.0, "ratio": 1.6, "net": 150_000},
+    {"name": "Large",  "vol_max": 9e99,        "spike": 5.0, "ratio": 1.5, "net": 500_000},
 ]
 
 FAST_TICKER_MOVE = 1.5   # 30s price delta to trigger 5m klines fetch
