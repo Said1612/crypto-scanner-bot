@@ -426,8 +426,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
         f"📌 Funding: {funding_label}\n"
         f"\n"
         f"🕐 {_ts()} UTC\n"
-        f"{'━' * 20}\n"
-        f"⚠️ اقتناص لحظي - تم رصد انفجار سيولة على {ex_note}! 🚀"
+        f"{'━' * 20}"
     )
 
 # ══════════════════════════════════════════════════════
