@@ -21,6 +21,7 @@ GROUP_ID       = os.getenv("GROUP_ID", "")
 REDIS_URL      = os.getenv("REDIS_URL", os.getenv("UPSTASH_REDIS_REST_URL", ""))
 REDIS_TOKEN    = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
 REDIS_KEY      = "mafio_v31"
+PROXY_URL      = os.getenv("PROXY_URL", "")   # e.g. http://user:pass@host:port
 
 FAST_SCAN_S = 30    # every 30s
 SLOW_SCAN_S = 300   # every 5min (1h klines)
@@ -50,7 +51,7 @@ TRACK_HOURS = 24
 STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT"}
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE"}
 
-BINANCE_SPOT    = "https://api.binance.com/api/v3"
+BINANCE_SPOT    = "https://data-api.binance.vision/api/v3"
 BINANCE_DATA    = "https://data-api.binance.vision/api/v3"
 BINANCE_FUTURES = "https://fapi.binance.com/fapi/v1"
 MEXC_BASE       = "https://api.mexc.com/api/v3"
@@ -176,17 +177,19 @@ def _parse(data, exchange, base_url):
     return out
 
 def fetch_binance():
-    for url, label in [
-        (BINANCE_FUTURES, "Futures"),
-        (BINANCE_DATA,    "CDN"),
-        (BINANCE_SPOT,    "Spot"),
-    ]:
+    endpoints = [
+        (BINANCE_FUTURES, "Futures → fapi.binance.com"),
+        (BINANCE_DATA,    "CDN    → data-api.binance.vision"),
+        (BINANCE_SPOT,    "Spot   → data-api.binance.vision"),
+    ]
+    for url, label in endpoints:
+        log.info("Binance trying: %s", label)
         data = _get(f"{url}/ticker/24hr")
         if isinstance(data, list) and len(data) > 100:
             out = _parse(data, "Binance", url)
-            log.info("Binance %s: %d", label, len(out))
+            log.info("Binance OK ✅ %s → %d tickers", label, len(out))
             return out
-        log.warning("Binance %s failed", label)
+        log.warning("Binance FAIL ❌ %s", label)
     log.warning("All Binance endpoints failed")
     return {}
 
