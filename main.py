@@ -389,7 +389,10 @@ def build_signal(sym, price, change, buy_v, sell_v,
     pos_ok = pos_from_bottom <= 60   # in lower 60% of range = good entry
 
     # Interest / Short Squeeze detection
-    if ratio >= 8.0:
+    if ratio >= 30.0:
+        interest = "Institutional Breakout 🐋"
+        int_icon = "🔵"
+    elif ratio >= 8.0:
         interest = "🔥 High Short Squeeze Risk 🧨"
         int_icon = "🟡"
     elif ratio >= 4.0:
@@ -519,10 +522,21 @@ def _check(sym, ticker, interval):
     if len(candles) < 10: return
 
     spike, move, avg_vol = vol_spike_and_move(candles)
-    if spike < spike_min or move < 1.5: return
+    if move < 1.5: return
 
     # Reject dead coins (zero base volume)
     if avg_vol < (50 if exchange == "MEXC" else 200): return
+
+    # ── Pre-check real ratio for Super-Ratio Bypass ────────────────────
+    # PIPPIN pattern: ratio 63.8x but spike only 1.8x (institution buying quietly)
+    # When almost nobody is selling, spike threshold is irrelevant → bypass
+    _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
+                                            minutes=60 if interval == "1h" else 10)
+    _pre_ratio = _pre_buy / _pre_sell if _pre_sell > 0 else 99.0
+    super_ratio = _pre_ratio >= 20.0   # institutional / near-zero sell pressure
+    effective_spike_min = 1.5 if super_ratio else spike_min
+    if spike < effective_spike_min:
+        return
 
     # Spike candle must close in upper half — rejects pump-dump wicks (BNK style)
     try:
@@ -542,10 +556,8 @@ def _check(sym, ticker, interval):
         log.debug("Late-move skip %s move=%.1f%% pos=%.0f%%", sym, move, pos24 * 100)
         return
 
-    # ── Step 2: Real buy/sell from aggTrades (Wolf Flow: no indicator lag) ──
-    # Use trades from last 60 min for 1h-scan, last 10 min for 5m-scan
-    trade_minutes = 60 if interval == "1h" else 10
-    buy_v, sell_v = fetch_agg_trades(sym, base_url, minutes=trade_minutes)
+    # ── Step 2: Real buy/sell from aggTrades (reuse pre-fetched data) ───
+    buy_v, sell_v = _pre_buy, _pre_sell
     if sell_v <= 0: return
     ratio = buy_v / sell_v
     net   = buy_v - sell_v
