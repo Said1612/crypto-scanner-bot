@@ -33,10 +33,10 @@ COOLDOWN    = 7200  # 2h per coin
 # Mid cap    $15-80M: larger moves
 # Large cap  > $80M : hardest to move
 TIERS = [
-    {"name": "Micro",  "vol_max": 2_000_000,  "spike": 6.0, "ratio": 2.0, "net": 15_000},
-    {"name": "Small",  "vol_max": 15_000_000, "spike": 5.0, "ratio": 1.8, "net": 40_000},
-    {"name": "Mid",    "vol_max": 80_000_000, "spike": 5.0, "ratio": 1.6, "net": 150_000},
-    {"name": "Large",  "vol_max": 9e99,        "spike": 5.0, "ratio": 1.5, "net": 500_000},
+    {"name": "Micro",  "vol_max": 2_000_000,  "spike": 6.0, "ratio": 2.0, "net": 150},
+    {"name": "Small",  "vol_max": 15_000_000, "spike": 5.0, "ratio": 1.8, "net": 800},
+    {"name": "Mid",    "vol_max": 80_000_000, "spike": 5.0, "ratio": 1.6, "net": 15_000},
+    {"name": "Large",  "vol_max": 9e99,        "spike": 5.0, "ratio": 1.5, "net": 80_000},
 ]
 
 FAST_TICKER_MOVE = 1.5   # 30s price delta to trigger 5m klines fetch
@@ -428,8 +428,8 @@ def _check(sym, ticker, interval):
     ratio_min = tier["ratio"]
     net_min   = tier["net"]
 
-    # Minimum 24h volume — ensure coin is actively traded on its exchange
-    min_vol = 2_000_000 if exchange == "Binance" else 300_000
+    # Minimum 24h volume — enough to be a real traded coin
+    min_vol = 200_000 if exchange == "Binance" else 50_000
     if vol_24h < min_vol:
         log.debug("Low 24h vol skip %s vol=%s [%s]", sym, _fv(vol_24h), exchange)
         return
@@ -441,14 +441,10 @@ def _check(sym, ticker, interval):
     spike, move, avg_vol = vol_spike_and_move(candles)
     if spike < spike_min or move < 1.5: return
 
-    # Minimum base liquidity — reject zombie coins with thin candles
-    # Binance 1h: avg candle must be >$50K | Binance 5m: >$5K | MEXC: >$3K
-    if interval == "1h":
-        min_candle = 50_000 if exchange == "Binance" else 8_000
-    else:
-        min_candle = 5_000  if exchange == "Binance" else 3_000
+    # Minimum base candle liquidity — reject completely dead coins (0 volume)
+    min_candle = 50 if exchange == "MEXC" else 200
     if avg_vol < min_candle:
-        log.debug("Zombie coin skip %s avg=%s [%s %s]", sym, _fv(avg_vol), exchange, interval)
+        log.debug("Zombie skip %s avg=%s [%s %s]", sym, _fv(avg_vol), exchange, interval)
         return
 
     # Skip late entry: big move already happened AND price near top of range
