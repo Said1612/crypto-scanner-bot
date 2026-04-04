@@ -508,8 +508,8 @@ def _check(sym, ticker, interval):
     ratio_min = tier["ratio"]
     net_min   = tier["net"]
 
-    # Minimum 24h volume — enough to be a real traded coin
-    min_vol = 200_000 if exchange == "Binance" else 50_000
+    # Minimum 24h volume — must be an established, findable coin
+    min_vol = 5_000_000 if exchange == "Binance" else 300_000
     if vol_24h < min_vol:
         log.debug("Low 24h vol skip %s vol=%s [%s]", sym, _fv(vol_24h), exchange)
         return
