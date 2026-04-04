@@ -70,6 +70,8 @@ market_bias   = 0    # -100 to +100, updated each scan
 market_cvd    = 0.0  # cumulative volume delta ($)
 _multi_confirm       : Dict[str, dict] = {}   # {sym: {"count": N, "scanners": [], "last_time": ts}}
 MULTI_CONFIRM_WINDOW = 1800  # 30 min window for multi-scanner confirmation
+_funding_cache       : Dict[str, dict] = {}   # {sym: {"rate": float, "label": str, "ts": float}}
+FUNDING_TTL          = 300   # refresh funding rate every 5 min
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -201,6 +203,41 @@ def fetch_klines(sym, base_url, interval="5m", limit=25):
                 {"symbol": sym, "interval": interval, "limit": limit})
     return data if isinstance(data, list) else []
 
+def fetch_funding_rate(sym):
+    """
+    Query Binance Futures funding rate for the symbol.
+    Returns (rate_pct, label):
+      rate_pct  — float % or None if coin is spot-only
+      label     — human readable: Bullish/Longs, Bearish/Shorts, Neutral/Covering, Spot
+    Positive funding = longs pay shorts = market is bullish (like Wolf Flow 'Bullish/Longs')
+    Negative funding = shorts pay longs = bearish OR short squeeze setup ('Covering')
+    """
+    now   = time.time()
+    cache = _funding_cache.get(sym)
+    if cache and (now - cache["ts"]) < FUNDING_TTL:
+        return cache["rate"], cache["label"]
+
+    data = _get(f"{BINANCE_FUTURES}/premiumIndex", {"symbol": sym}, timeout=5)
+    if not data or isinstance(data, list) or data.get("code"):
+        entry = {"rate": None, "label": "Spot", "ts": now}
+        _funding_cache[sym] = entry
+        return None, "Spot"
+    try:
+        rate = float(data.get("lastFundingRate", 0)) * 100  # convert to %
+        if rate > 0.02:
+            label = "🟢 Bullish / Longs"
+        elif rate < -0.02:
+            label = "🔴 Bearish / Shorts"
+        else:
+            label = "🟡 Neutral / Covering"
+        entry = {"rate": rate, "label": label, "ts": now}
+        _funding_cache[sym] = entry
+        return rate, label
+    except Exception:
+        entry = {"rate": None, "label": "Spot", "ts": now}
+        _funding_cache[sym] = entry
+        return None, "Spot"
+
 # ══════════════════════════════════════════════════════
 #  ANALYSIS
 # ══════════════════════════════════════════════════════
@@ -297,7 +334,7 @@ def _ts():
 
 def build_signal(sym, price, change, buy_v, sell_v,
                  spike, move, exchange, tier_name, ema_bull,
-                 high24=0.0, low24=0.0, badge="🔔1"):
+                 high24=0.0, low24=0.0, badge="🔔1", funding_label="Spot"):
     global signal_count
     signal_count += 1
 
@@ -345,6 +382,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
         f"  📥 In:  `{_fv(buy_v)}`\n"
         f"  📤 Out: `{_fv(sell_v)}`\n"
         f"  ▲ Net: `+{_fv(net)}` ✅\n"
+        f"📌 Funding: {funding_label}\n"
         f"\n"
         f"🕐 {_ts()} UTC\n"
         f"{'━' * 20}\n"
@@ -447,6 +485,20 @@ def _check(sym, ticker, interval):
         log.debug("Zombie skip %s avg=%s [%s %s]", sym, _fv(avg_vol), exchange, interval)
         return
 
+    # ── Spike candle quality check (Wolf Flow style) ──────────────────
+    # The spike candle must close in the UPPER half — proves real buyers,
+    # not a pump-and-dump wick (like BNK that closes mid-candle then dumps)
+    try:
+        sc = candles[-1]
+        sc_h, sc_l, sc_c = float(sc[2]), float(sc[3]), float(sc[4])
+        sc_rng = sc_h - sc_l
+        sc_close_pct = (sc_c - sc_l) / sc_rng if sc_rng > 0 else 0.5
+    except Exception:
+        sc_close_pct = 0.5
+    if sc_close_pct < 0.50:   # closed below midpoint → rejection / dump candle
+        log.debug("Dump-wick skip %s close_pct=%.0f%%", sym, sc_close_pct * 100)
+        return
+
     # Skip late entry: big move already happened AND price near top of range
     rng24 = ticker["high24"] - ticker["low24"]
     pos24 = (price - ticker["low24"]) / rng24 if rng24 > 0 else 0.5
@@ -461,6 +513,16 @@ def _check(sym, ticker, interval):
 
     if ratio < ratio_min: return
     if net   < net_min:   return
+
+    # ── Funding rate (Wolf Flow: Bullish/Longs or Neutral/Covering) ───
+    # Only check Binance-listed symbols; MEXC coins usually spot-only
+    funding_rate, funding_label = (None, "Spot")
+    if exchange == "Binance":
+        funding_rate, funding_label = fetch_funding_rate(sym)
+    # Block only strongly bearish futures setup (shorts paying = bears in control)
+    if funding_rate is not None and funding_rate < -0.05:
+        log.debug("Bearish funding skip %s rate=%.4f%%", sym, funding_rate)
+        return
 
     # EMA alignment
     closes   = [float(c[4]) for c in candles]
@@ -485,7 +547,7 @@ def _check(sym, ticker, interval):
     msg = build_signal(sym, price, change, buy_v, sell_v,
                        spike, move, exchange, tier["name"], ema_bull,
                        high24=ticker["high24"], low24=ticker["low24"],
-                       badge=badge)
+                       badge=badge, funding_label=funding_label)
     send(msg)
     log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s]",
              sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
