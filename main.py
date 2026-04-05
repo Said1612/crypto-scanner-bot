@@ -909,6 +909,19 @@ def main():
     clear_bot_commands()
     load_state()
 
+    send(
+        "🎯 *MAFIO Liquidity Scanner v3.1*\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        "✅ Bot started\n"
+        "📡 Exchange: *MEXC* 🟠\n"
+        f"⚡ Fast scan (5m): every {FAST_SCAN_S}s\n"
+        f"📊 Slow scan (1h): every {SLOW_SCAN_S//60}min\n"
+        "📊 Tiers: Micro / Small / Mid / Large cap\n"
+        "📈 Market Bias: Breadth + CVD + Taker-buy filter\n"
+        "💰 Funding Rate: Bullish/Bearish detection\n"
+        f"🔕 Cooldown: {COOLDOWN//3600}h per coin"
+    )
+
     while True:
         try:
             now = time.time()
