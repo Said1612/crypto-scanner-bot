@@ -696,6 +696,16 @@ def _check(sym, ticker, interval):
     _, badge = _register_confirm(sym, scanner)
 
     # Fire
+    msg = build_signal(sym, price, change, buy_v, sell_v,
+                       spike, move, exchange, tier["name"], ema_bull,
+                       high24=ticker["high24"], low24=ticker["low24"],
+                       badge=badge, funding_label=funding_label,
+                       ob_label=ob_label, ob_pct=int(ob_spot * 100))
+    send(msg)
+    log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s]",
+             sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
+
+    # Save state AFTER sending — ensures no tracking without signal delivery
     alerted[sym] = now
     tracking[sym] = {
         "entry":    price,
@@ -705,15 +715,6 @@ def _check(sym, ticker, interval):
         "exchange": exchange,
     }
     save_state()
-
-    msg = build_signal(sym, price, change, buy_v, sell_v,
-                       spike, move, exchange, tier["name"], ema_bull,
-                       high24=ticker["high24"], low24=ticker["low24"],
-                       badge=badge, funding_label=funding_label,
-                       ob_label=ob_label, ob_pct=int(ob_spot * 100))
-    send(msg)
-    log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s]",
-             sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
 
 # ══════════════════════════════════════════════════════
 #  MARKET BIAS  (like Wolf Flow Market Stats)
