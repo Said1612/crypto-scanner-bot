@@ -629,10 +629,6 @@ def _check(sym, ticker, interval):
     # Reject dead coins (zero base volume)
     if avg_vol < (50 if exchange == "MEXC" else 200): _rej("dead_coin"); return
 
-    # Basic spike check — adaptive: looser in bull market, stricter in bear
-    early_spike_min = max(1.0, 1.5 * ctx["spike_mult"])
-    if spike < early_spike_min: _rej("low_spike"); return
-
     # ── Funding Rate (API call — only for candidates that pass klines) ───
     funding_rate, funding_label = fetch_mexc_funding_rate(sym)
     funding_bullish = funding_rate is not None and funding_rate > 0.03
