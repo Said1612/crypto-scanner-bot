@@ -534,9 +534,14 @@ def send_daily_report():
 
 
 def _tstr(e):
-    """Wolf Flow style: always show minutes (e.g. 566m)"""
+    """Show elapsed time as Xh Ym or Zm"""
     e = max(e, 0)
-    if e >= 60: return f"{e // 60}m"
+    if e >= 3600:
+        h = e // 3600
+        m = (e % 3600) // 60
+        return f"{h}h {m}m" if m else f"{h}h"
+    if e >= 60:
+        return f"{e // 60}m"
     return f"{e}s"
 
 def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
