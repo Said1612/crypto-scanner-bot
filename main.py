@@ -636,9 +636,23 @@ def _check(sym, ticker, interval):
         log.debug("Dump-wick skip %s close=%.0f%%", sym, sc_close_pct * 100)
         return
 
-    # Late-entry guard
+    # ── Pump & Dump filter ────────────────────────────────────────────────
+    # Danger zone: extreme spike + mid-range position + weak order book
+    # PE pattern: 49x spike, 46% position, 56% OB → classic P&D
     rng24 = ticker["high24"] - ticker["low24"]
     pos24 = (price - ticker["low24"]) / rng24 if rng24 > 0 else 0.5
+    ob_quick = fetch_ob_imbalance(sym, base_url, levels=5)  # top 5 levels only
+    is_pump_dump = (
+        spike > 20.0          # extreme volume spike
+        and pos24 > 0.35      # already moved from bottom
+        and ob_quick < 0.60   # order book not strongly bullish
+    )
+    if is_pump_dump:
+        log.debug("PumpDump skip %s spike=%.1fx pos=%.0f%% ob=%.2f",
+                  sym, spike, pos24 * 100, ob_quick)
+        return
+
+    # Late-entry guard
     if move > 4.0 and pos24 > 0.70:
         log.debug("Late-move skip %s move=%.1f%% pos=%.0f%%", sym, move, pos24 * 100)
         return
