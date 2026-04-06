@@ -59,6 +59,10 @@ SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE"}
 MEXC_BASE    = "https://api.mexc.com/api/v3"
 MEXC_FUTURES = "https://contract.mexc.com/api/v1"
 
+BINANCE_BASE    = "https://api.binance.com/api/v3"
+BINANCE_FUTURES = "https://fapi.binance.com"
+USE_BINANCE  = os.getenv("USE_BINANCE", "true").lower() == "true"  # disable on Railway
+
 # ══════════════════════════════════════════════════════
 #  STATE
 # ══════════════════════════════════════════════════════
@@ -191,6 +195,47 @@ def fetch_mexc():
         return out
     log.warning("MEXC failed")
     return {}
+
+def fetch_binance():
+    """Binance spot tickers — requires VPS (Binance blocks Railway/cloud IPs)."""
+    if not USE_BINANCE:
+        return {}
+    data = _get(f"{BINANCE_BASE}/ticker/24hr")
+    if isinstance(data, list) and len(data) > 100:
+        out = _parse(data, "Binance", BINANCE_BASE)
+        log.info("Binance: %d", len(out))
+        return out
+    log.warning("Binance fetch failed")
+    return {}
+
+def fetch_binance_funding_rate(sym):
+    """
+    Binance Futures funding rate — endpoint: /fapi/v1/premiumIndex
+    Returns (rate_pct, label) same format as fetch_mexc_funding_rate().
+    """
+    now   = time.time()
+    cache_key = "BN_" + sym
+    cache = _funding_cache.get(cache_key)
+    if cache and (now - cache["ts"]) < FUNDING_TTL:
+        return cache["rate"], cache["label"]
+    data = _get(f"{BINANCE_FUTURES}/fapi/v1/premiumIndex",
+                {"symbol": sym}, timeout=5)
+    if not data or not isinstance(data, dict):
+        _funding_cache[cache_key] = {"rate": None, "label": "Spot", "ts": now}
+        return None, "Spot"
+    try:
+        rate = float(data.get("lastFundingRate", 0)) * 100   # → %
+        if rate > 0.02:
+            label = "🟢 Bullish / Longs"
+        elif rate < -0.02:
+            label = "🔴 Bearish / Shorts"
+        else:
+            label = "🟡 Neutral / Covering"
+        _funding_cache[cache_key] = {"rate": rate, "label": label, "ts": now}
+        return rate, label
+    except Exception:
+        _funding_cache[cache_key] = {"rate": None, "label": "Spot", "ts": now}
+        return None, "Spot"
 
 def _fut_sym(sym):
     """BTCUSDT → BTC_USDT  (MEXC Futures symbol format)"""
@@ -648,7 +693,10 @@ def _check(sym, ticker, interval):
     if avg_vol < (50 if exchange == "MEXC" else 200): _rej("dead_coin"); return
 
     # ── Funding Rate (API call — only for candidates that pass klines) ───
-    funding_rate, funding_label = fetch_mexc_funding_rate(sym)
+    if exchange == "Binance":
+        funding_rate, funding_label = fetch_binance_funding_rate(sym)
+    else:
+        funding_rate, funding_label = fetch_mexc_funding_rate(sym)
     funding_bullish = funding_rate is not None and funding_rate > 0.03
 
     if funding_bullish:
@@ -663,7 +711,7 @@ def _check(sym, ticker, interval):
 
     # ── Pre-check real ratio for Super-Ratio Bypass ────────────────────
     _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
-                                            minutes=60 if interval == "60m" else 10)
+                                            minutes=60 if interval in ("60m", "1h") else 10)
     _pre_ratio = _pre_buy / _pre_sell if _pre_sell > 0 else 99.0
     super_ratio = _pre_ratio >= 20.0
     effective_spike_min = 1.5 if super_ratio else spike_min
@@ -940,7 +988,9 @@ def slow_scan(all_t):
     log.info("slow_scan: %d/%d candidates (1h)", len(candidates), len(all_t))
     _diag.clear()
     for sym, ticker in candidates:
-        _check(sym, ticker, "60m")
+        # Binance uses "1h", MEXC uses "60m" for hourly klines
+        _kl_interval = "1h" if ticker.get("exchange") == "Binance" else "60m"
+        _check(sym, ticker, _kl_interval)
         time.sleep(0.12)
     if _diag:
         parts = sorted(_diag.items(), key=lambda x: -x[1])
@@ -960,7 +1010,7 @@ def main():
         "🎯 *MAFIO Liquidity Scanner v3.1*\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
-        "📡 Exchange: *MEXC* 🟠\n"
+        f"📡 Exchange: *MEXC* 🟠{'  +  *Binance* 🟡' if USE_BINANCE else ''}\n"
         f"⚡ Fast scan (5m): every {FAST_SCAN_S}s\n"
         f"📊 Slow scan (1h): every {SLOW_SCAN_S//60}min\n"
         "📊 Tiers: Micro / Small / Mid / Large cap\n"
@@ -977,8 +1027,15 @@ def main():
             last_fast = now
 
             all_t = fetch_mexc()
-
-            log.info("Tickers: MEXC=%d Tracking=%d", len(all_t), len(tracking))
+            if USE_BINANCE:
+                _bn = fetch_binance()
+                for _sym, _td in _bn.items():
+                    if _sym not in all_t or _td["vol"] > all_t[_sym]["vol"]:
+                        all_t[_sym] = _td
+                log.info("Tickers: MEXC=%d Binance=%d Total=%d Tracking=%d",
+                         len(all_t) - len(_bn), len(_bn), len(all_t), len(tracking))
+            else:
+                log.info("Tickers: MEXC=%d Tracking=%d", len(all_t), len(tracking))
 
             # ── Market Bias ───────────────────────────
             global market_bias, market_cvd, last_bias_log
