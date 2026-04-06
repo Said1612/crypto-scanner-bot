@@ -53,8 +53,8 @@ MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
                125, 150, 175, 200, 250, 300, 400, 500]
 TRACK_HOURS = 24
 
-STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT"}
-SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE"}
+STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI"}
+SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
 
 MEXC_BASE    = "https://api.mexc.com/api/v3"
 MEXC_FUTURES = "https://contract.mexc.com/api/v1"
@@ -454,9 +454,10 @@ def build_signal(sym, price, change, buy_v, sell_v,
     global signal_count
     signal_count += 1
 
-    base  = sym[:-4]
-    net   = buy_v - sell_v
-    ratio = buy_v / sell_v if sell_v > 0 else 99.0
+    base     = sym[:-4]
+    net      = buy_v - sell_v
+    ratio    = buy_v / sell_v if sell_v > 0 else 99.0
+    ex_icon  = "🟡" if exchange == "Binance" else "🟠"
 
     # Position from bottom (% of 24h range)
     rng = high24 - low24
@@ -501,6 +502,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
         f"📗 Order Book: {ob_label} `{ob_pct}%` bids\n"
         f"📌 Funding: {funding_label}\n"
         f"\n"
+        f"{ex_icon} Exchange: `{exchange}`\n"
         f"🕐 {_ts()} UTC\n"
         f"{'━' * 20}"
     )
@@ -613,7 +615,7 @@ def _tstr(e):
 
 def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
     base    = sym[:-4]
-    ex_icon = "🟠"
+    ex_icon = "🟡" if exchange == "Binance" else "🟠"
     if ms == 2:
         icon  = "✅"
         title = f"*{base}USDT*  WIN confirmed  +{ms}% reached"
@@ -766,7 +768,10 @@ def _check(sym, ticker, interval):
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
     if ob_spot < 0.44:
         _rej("ob_sellers"); return
-    ob_fut   = fetch_mexc_fut_ob(sym, levels=20)
+    if exchange == "Binance":
+        ob_fut = fetch_ob_imbalance(sym, f"{BINANCE_FUTURES}/fapi/v1", levels=20)
+    else:
+        ob_fut = fetch_mexc_fut_ob(sym, levels=20)
     ob_score = ob_spot * 0.7 + ob_fut * 0.3
     if ob_score < ctx["ob_min"]:
         _rej("ob_low"); return
