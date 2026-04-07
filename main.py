@@ -984,22 +984,34 @@ def fast_scan(all_t):
 # ══════════════════════════════════════════════════════
 
 def slow_scan(all_t):
-    eligible = [
-        (sym, t) for sym, t in all_t.items()
-        if t["vol"] >= 10_000 and t["change"] <= MAX_PUMP_24H
-    ]
-    # Top 200 by volume (Large/Mid caps)
-    by_vol = sorted(eligible, key=lambda x: -x[1]["vol"])[:200]
-    # Top 200 by 24h change (pumping Micro/Small — Wolf Flow style)
-    by_chg = sorted(eligible, key=lambda x: -x[1]["change"])[:200]
-    # Merge without duplicates
-    seen = set()
-    candidates = []
-    for item in by_vol + by_chg:
+    mexc_t    = {s: t for s, t in all_t.items() if t["exchange"] == "MEXC"}
+    binance_t = {s: t for s, t in all_t.items() if t["exchange"] == "Binance"}
+
+    def _pool(coins, pump_limit):
+        elig = [(s, t) for s, t in coins.items()
+                if t["vol"] >= 10_000 and t["change"] <= pump_limit]
+        by_vol = sorted(elig, key=lambda x: -x[1]["vol"])[:200]
+        by_chg = sorted(elig, key=lambda x: -x[1]["change"])[:200]
+        seen, out = set(), []
+        for item in by_vol + by_chg:
+            if item[0] not in seen:
+                seen.add(item[0]); out.append(item)
+        return out
+
+    # MEXC: keep original 60% pump limit
+    # Binance: allow up to 80% (liquid coins can sustain bigger moves)
+    mexc_candidates    = _pool(mexc_t,    MAX_PUMP_24H)
+    binance_candidates = _pool(binance_t, 80.0)
+
+    # Merge — Binance candidates get their own dedicated slots
+    seen, candidates = set(), []
+    for item in mexc_candidates + binance_candidates:
         if item[0] not in seen:
-            seen.add(item[0])
-            candidates.append(item)
-    log.info("slow_scan: %d/%d candidates (1h)", len(candidates), len(all_t))
+            seen.add(item[0]); candidates.append(item)
+
+    log.info("slow_scan: %d/%d candidates (MEXC=%d Binance=%d)",
+             len(candidates), len(all_t),
+             len(mexc_candidates), len(binance_candidates))
     _diag.clear()
     for sym, ticker in candidates:
         # Binance uses "1h", MEXC uses "60m" for hourly klines
