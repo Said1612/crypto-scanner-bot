@@ -691,6 +691,10 @@ def _check(sym, ticker, interval):
     # Real move_min (1.5%) is applied AFTER funding_rate check below
     if move < -1.0: _rej("low_move"); return
 
+    # Thin coin + big move = pump already over (AURORA, SIX type)
+    if move > 8.0 and vol_24h < 200_000:
+        _rej("thin_pump"); return
+
     # Reject dead coins (zero base volume)
     if avg_vol < (50 if exchange == "MEXC" else 200): _rej("dead_coin"); return
 
