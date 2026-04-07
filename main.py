@@ -35,11 +35,11 @@ COOLDOWN    = 7200  # 2h per coin
 # Large cap  > $80M : hardest to move
 TIERS = [
     # Micro: tiny liquidity → ratio 2.0x+ in Bullish (Wolf Flow style)
-    {"name": "Micro",  "vol_max": 2_000_000,  "vol_min": 50_000,    "spike": 3.0, "ratio": 2.5, "net": 300},
+    {"name": "Micro",  "vol_max": 2_000_000,  "vol_min": 50_000,    "spike": 3.5, "ratio": 2.5, "net": 300},
     # Small: medium liquidity
     {"name": "Small",  "vol_max": 15_000_000, "vol_min": 300_000,   "spike": 2.8, "ratio": 2.5, "net": 1_500},
     # Mid: good liquidity
-    {"name": "Mid",    "vol_max": 80_000_000, "vol_min": 3_000_000, "spike": 2.5, "ratio": 2.2, "net": 15_000},
+    {"name": "Mid",    "vol_max": 80_000_000, "vol_min": 3_000_000, "spike": 2.5, "ratio": 2.5, "net": 15_000},
     # Large: deep liquidity
     {"name": "Large",  "vol_max": 9e99,        "vol_min": 15_000_000,"spike": 2.2, "ratio": 1.8, "net": 80_000},
 ]
@@ -754,6 +754,11 @@ def _check(sym, ticker, interval):
     # Position guard — uses ctx.pos_limit (adaptive)
     if pos24 > ctx["pos_limit"]:
         _rej("high_pos"); return
+
+    # Weak top filter: high in range + weak ratio + no momentum = false signal
+    # (ARTX: pos=73%, ratio=2.2x, move=0.16% | CFG: pos=65%, ratio=2.2x)
+    if pos24 > 0.62 and ratio_min > 0 and move < 1.5:
+        _rej("weak_top"); return
 
     # Late-entry guard
     if move > 4.0 and pos24 > ctx["pos_limit"] - 0.05:
