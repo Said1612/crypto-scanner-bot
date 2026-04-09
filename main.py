@@ -694,6 +694,13 @@ def _check(sym, ticker, interval):
     spike_min *= ctx["spike_mult"]
     ratio_min *= ctx["ratio_mult"]
 
+    # ── Binance sensitivity: large baseline volume → loosen spike filter ──
+    # ENJ/TNSR/TAO on Binance: 1.8x spike = hundreds of millions $ of flow
+    # MEXC coins need stricter spike since baseline volume is smaller
+    if exchange == "Binance":
+        spike_min *= 0.80   # 20% looser spike for Binance
+        net_min   *= 0.60   # 40% looser net (Binance mid-caps have less flow than MEXC hype coins)
+
     # ── Late entry filter (adaptive: looser in bull, stricter in bear) ────
     rng = ticker["high24"] - ticker["low24"]
     if rng > 0 and (price - ticker["low24"]) / rng > ctx["late_pct"]:
