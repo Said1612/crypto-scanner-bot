@@ -53,7 +53,7 @@ MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
                125, 150, 175, 200, 250, 300, 400, 500]
 TRACK_HOURS = 24
 
-STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI"}
+STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM"}
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
 
 MEXC_BASE    = "https://api.mexc.com/api/v3"
@@ -160,6 +160,8 @@ def _valid(sym):
     if b in STABLECOINS: return False
     if any(k in b for k in SKIP_KEYWORDS): return False
     if "(" in sym: return False
+    # Filter MEXC tokenized stocks (TSLAON, APPLON, NVDAON — high price + ON suffix)
+    # Real crypto rarely ends in ON with price > $20
     return True
 
 def _parse(data, exchange, base_url):
@@ -649,6 +651,10 @@ def _check(sym, ticker, interval):
     def _rej(reason):
         _diag[reason] = _diag.get(reason, 0) + 1
 
+    # Filter MEXC tokenized stocks: base ends with "ON" + price > $20 (TSLAON, APPLON, NVDAON)
+    if sym[:-4].endswith("ON") and price > 20:
+        _rej("tokenized_stock"); return
+
     # Skip already pumped — check BOTH ticker change AND actual 24h range
     # (priceChangePercent uses open-price, not low — can miss 800% pumps like BLINKY)
     h24, l24 = ticker["high24"], ticker["low24"]
@@ -775,7 +781,7 @@ def _check(sym, ticker, interval):
 
     # ── Step 3: Order book imbalance (spot 70% + futures 30%) ────────────
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
-    if ob_spot < 0.44:
+    if ob_spot < 0.46:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         ob_fut = fetch_ob_imbalance(sym, f"{BINANCE_FUTURES}/fapi/v1", levels=20)
@@ -786,15 +792,14 @@ def _check(sym, ticker, interval):
         _rej("ob_low"); return
     if ob_spot > 0.58:
         ob_label = "🟢 Buyers"
-    elif ob_spot < 0.44:
+    elif ob_spot < 0.46:
         ob_label = "🔴 Sellers"
     else:
         ob_label = "⚪ Balanced"
 
-    # Funding bearish block
-    if funding_rate is not None and funding_rate < -0.05:
-        log.debug("Bearish funding skip %s rate=%.4f%%", sym, funding_rate)
-        return
+    # Funding bearish block — any negative funding = shorts winning = avoid
+    if funding_rate is not None and funding_rate < -0.02:
+        _rej("bearish_funding"); return
 
     ema_bull = True
 
