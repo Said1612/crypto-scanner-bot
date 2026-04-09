@@ -34,14 +34,14 @@ COOLDOWN    = 7200  # 2h per coin
 # Mid cap    $15-80M: larger moves
 # Large cap  > $80M : hardest to move
 TIERS = [
-    # Micro: tiny liquidity → ratio 2.0x+ in Bullish (Wolf Flow style)
-    {"name": "Micro",  "vol_max": 2_000_000,  "vol_min": 50_000,    "spike": 3.5, "ratio": 2.5, "net": 300},
+    # Micro: tiny liquidity
+    {"name": "Micro",  "vol_max": 2_000_000,  "vol_min": 50_000,    "spike": 3.5, "ratio": 2.5, "net": 5_000},
     # Small: medium liquidity
-    {"name": "Small",  "vol_max": 15_000_000, "vol_min": 300_000,   "spike": 2.8, "ratio": 2.5, "net": 1_500},
+    {"name": "Small",  "vol_max": 15_000_000, "vol_min": 300_000,   "spike": 2.8, "ratio": 2.5, "net": 15_000},
     # Mid: good liquidity
-    {"name": "Mid",    "vol_max": 80_000_000, "vol_min": 3_000_000, "spike": 2.5, "ratio": 2.5, "net": 15_000},
+    {"name": "Mid",    "vol_max": 80_000_000, "vol_min": 3_000_000, "spike": 2.5, "ratio": 2.5, "net": 60_000},
     # Large: deep liquidity
-    {"name": "Large",  "vol_max": 9e99,        "vol_min": 15_000_000,"spike": 2.2, "ratio": 1.8, "net": 80_000},
+    {"name": "Large",  "vol_max": 9e99,        "vol_min": 15_000_000,"spike": 2.2, "ratio": 1.8, "net": 250_000},
 ]
 
 FAST_TICKER_MOVE = 1.0   # 30s price delta to trigger 5m klines fetch
@@ -449,10 +449,19 @@ def _ts():
 #  SIGNAL MESSAGE
 # ══════════════════════════════════════════════════════
 
+def _calc_score(pos24, net, net_min, ob_spot, spike):
+    """Confidence score 0–10: quality of the signal"""
+    pos_pts   = max(0.0, 1.0 - pos24) * 2.0                    # 0-2 (lower pos = better)
+    net_pts   = min(4.0, (net / max(net_min, 1)) / 5.0 * 4.0)  # 0-4 (peaks at 5× min)
+    bids_pts  = max(0.0, (ob_spot - 0.45) / 0.35) * 2.0        # 0-2
+    spike_pts = min(2.0, spike / 10.0 * 2.0)                    # 0-2 (peaks at 10×)
+    return round(min(10.0, pos_pts + net_pts + bids_pts + spike_pts), 1)
+
 def build_signal(sym, price, change, buy_v, sell_v,
                  spike, move, exchange, tier_name, ema_bull,
                  high24=0.0, low24=0.0, badge="🔔1",
-                 funding_label="Spot", ob_label="⚪ Balanced", ob_pct=50):
+                 funding_label="Spot", ob_label="⚪ Balanced", ob_pct=50,
+                 score=0.0, moonshot=False):
     global signal_count
     signal_count += 1
 
@@ -485,6 +494,16 @@ def build_signal(sym, price, change, buy_v, sell_v,
 
     pos_icon = "✅" if pos_ok else "⚠️"
 
+    # Score label
+    if moonshot:
+        score_label = f"🚀 *MOONSHOT* · Score: `{score}/10`"
+    elif score >= 8.5:
+        score_label = f"🚀 Whale Action · Score: `{score}/10`"
+    elif score >= 7.0:
+        score_label = f"🟡 Scalp · Score: `{score}/10`"
+    else:
+        score_label = f"🔵 Score: `{score}/10`"
+
     return (
         f"{'━' * 20}\n"
         f"💀 *MAFIO SNIPER 15.2* 📡\n"
@@ -503,6 +522,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
         f"  ▲ Net: `+{_fv(net)}` ✅\n"
         f"📗 Order Book: {ob_label} `{ob_pct}%` bids\n"
         f"📌 Funding: {funding_label}\n"
+        f"🎯 {score_label}\n"
         f"\n"
         f"{ex_icon} Exchange: `{exchange}`\n"
         f"🕐 {_ts()} UTC\n"
@@ -776,12 +796,24 @@ def _check(sym, ticker, interval):
     ratio = buy_v / sell_v
     net   = buy_v - sell_v
 
-    if ratio < ratio_min: _rej("low_ratio"); return
-    if net   < net_min:   _rej("low_net"); return
+    # MOONSHOT override: whale accumulation bypasses soft filters
+    is_moonshot = (
+        (net > 500_000 and pos24 < 0.60) or   # Whale: $500K+ net near bottom
+        (pos24 < 0.10 and net > 60_000)        # Bottom sniper: <10% pos + strong flow
+    )
+
+    if not is_moonshot:
+        if ratio < ratio_min: _rej("low_ratio"); return
+        if net   < net_min:   _rej("low_net"); return
+    else:
+        # Moonshot: still require minimum ratio floor
+        if ratio < 1.5: _rej("low_ratio"); return
 
     # ── Step 3: Order book imbalance (spot 70% + futures 30%) ────────────
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
-    if ob_spot < 0.46:
+    # Absorption bypass: low bids forgiven when net flow is overwhelming (like "4" token +30%)
+    absorption = (net >= net_min * 3 and ob_spot >= 0.45)
+    if ob_spot < 0.46 and not absorption and not is_moonshot:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         ob_fut = fetch_ob_imbalance(sym, f"{BINANCE_FUTURES}/fapi/v1", levels=20)
@@ -807,12 +839,16 @@ def _check(sym, ticker, interval):
     scanner = "fast" if interval == "5m" else "slow"
     _, badge = _register_confirm(sym, scanner)
 
+    # Confidence score
+    score = _calc_score(pos24, net, net_min, ob_spot, spike)
+
     # Fire
     msg = build_signal(sym, price, change, buy_v, sell_v,
                        spike, move, exchange, tier["name"], ema_bull,
                        high24=ticker["high24"], low24=ticker["low24"],
                        badge=badge, funding_label=funding_label,
-                       ob_label=ob_label, ob_pct=int(ob_spot * 100))
+                       ob_label=ob_label, ob_pct=int(ob_spot * 100),
+                       score=score, moonshot=is_moonshot)
     if not send(msg):
         log.error("SIGNAL SEND FAILED for %s — not tracking to avoid ghost signals", sym)
         return
