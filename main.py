@@ -47,7 +47,8 @@ TIERS = [
 FAST_TICKER_MOVE = 1.0   # 30s price delta to trigger 5m klines fetch
 FLOW_CANDLES     = 3     # candles for flow calculation
 MAX_PUMP_24H     = 60.0  # skip already-pumped coins
-LATE_ENTRY_PCT   = 0.92  # skip if price in top 8% of 24h range (SIGNUSDT/ONTUSDT late-entry filter)
+LATE_ENTRY_PCT   = 0.92  # skip if price in top 8% of 24h range
+REPORT_HOUR      = int(os.getenv("REPORT_HOUR", "12"))  # UTC hour for daily report
 
 MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
                125, 150, 175, 200, 250, 300, 400, 500]
@@ -71,12 +72,15 @@ prev_prices   : Dict[str, float] = {}
 alerted       : Dict[str, float] = {}
 tracking      : Dict[str, dict]  = {}
 daily_results : List[dict]       = []   # completed signals for daily report
+daily_diag    : Dict[str, int]   = {}   # accumulated filter rejections for the day
 last_fast     = 0.0
 last_slow     = 0.0
 last_bias_log = 0.0
 last_report   = 0.0   # last daily report sent (unix ts)
 signal_count  = 0
 market_bias   = 0
+
+DAILY_LOG = "daily_log.json"   # persists daily_results across restarts
 market_cvd    = 0.0
 _diag : Dict[str, int] = {}   # diagnostic: rejection counts per filter
 _multi_confirm       : Dict[str, dict] = {}   # {sym: {"count": N, "scanners": [], "last_time": ts}}
@@ -126,15 +130,30 @@ def _redis(method, path, body=None):
         log.debug("Redis: %s", e); return None
 
 def save_state():
-    if not REDIS_URL: return
-    _redis("POST", f"/set/{REDIS_KEY}", {"value": json.dumps({
-        "alerted":       dict(alerted),
-        "tracking":      {k: {**v, "hit": list(v["hit"])} for k, v in tracking.items()},
-        "signal_count":  signal_count,
-    })})
+    # Save tracking state to Redis if available
+    if REDIS_URL:
+        _redis("POST", f"/set/{REDIS_KEY}", {"value": json.dumps({
+            "alerted":       dict(alerted),
+            "tracking":      {k: {**v, "hit": list(v["hit"])} for k, v in tracking.items()},
+            "signal_count":  signal_count,
+        })})
+    # Always persist daily_results to local JSON (survives restarts)
+    try:
+        with open(DAILY_LOG, "w") as f:
+            json.dump(daily_results, f)
+    except Exception as e:
+        log.debug("daily_log save: %s", e)
 
 def load_state():
-    global alerted, tracking, signal_count
+    global alerted, tracking, signal_count, daily_results
+    # Load daily results from local file first (always available)
+    try:
+        with open(DAILY_LOG) as f:
+            daily_results = json.load(f)
+        log.info("daily_log loaded: %d entries", len(daily_results))
+    except Exception:
+        pass
+    # Load tracking state from Redis
     if not REDIS_URL: return
     resp = _redis("GET", f"/get/{REDIS_KEY}")
     if not resp or not resp.get("result"): return
@@ -555,73 +574,107 @@ def check_milestones(all_t):
         info = tracking.pop(s, None)
         if info:
             daily_results.append({
-                "sym":     s,
-                "entry":   info["entry"],
-                "max":     info.get("max", 0.0),
-                "elapsed": int(now - info["t0"]),
-                "success": info.get("max", 0.0) >= 5.0,
+                "sym":      s,
+                "entry":    info["entry"],
+                "max":      info.get("max", 0.0),
+                "elapsed":  int(now - info["t0"]),
+                "success":  info.get("max", 0.0) >= 5.0,
+                "exchange": info.get("exchange", "MEXC"),
+                "ts":       int(now),
             })
+            save_state()   # persist immediately so restart won't lose it
 
 def send_daily_report():
-    global daily_results
-    now    = datetime.now(timezone.utc)
-    date   = now.strftime("%d %b %Y")
-    active = list(tracking.values())
+    global daily_results, daily_diag
+    now  = datetime.now(timezone.utc)
+    date = now.strftime("%d %b %Y")
 
-    # Combine active + completed today
+    # Include active (still tracking) + completed
     all_entries = []
-    for info in active:
+    for sym, info in tracking.items():
         all_entries.append({
-            "sym":     [k for k,v in tracking.items() if v is info][0] if tracking else "?",
-            "entry":   info["entry"],
-            "max":     info.get("max", 0.0),
-            "elapsed": int(time.time() - info["t0"]),
-            "success": info.get("max", 0.0) >= 5.0,
-            "active":  True,
+            "sym":      sym,
+            "entry":    info["entry"],
+            "max":      info.get("max", 0.0),
+            "elapsed":  int(time.time() - info["t0"]),
+            "success":  info.get("max", 0.0) >= 5.0,
+            "exchange": info.get("exchange", "MEXC"),
+            "active":   True,
         })
     for r in daily_results:
-        r["active"] = False
+        r.setdefault("active", False)
         all_entries.append(r)
-
-    # Fix active sym names
-    sym_map = {id(v): k for k, v in tracking.items()}
-    for e in all_entries:
-        if e.get("active") and e["sym"] == "?":
-            e["sym"] = "UNKNOWN"
 
     total   = len(all_entries)
     success = sum(1 for e in all_entries if e["success"])
     miss    = total - success
-    avg_pk  = sum(e["max"] for e in all_entries) / total if total else 0.0
+    win_rate = success / total * 100 if total else 0.0
+    avg_pk   = sum(e["max"] for e in all_entries) / total if total else 0.0
 
-    # Sort by max gain desc
-    all_entries.sort(key=lambda x: -x["max"])
+    # Exchange breakdown
+    mexc_sigs = [e for e in all_entries if e.get("exchange") == "MEXC"]
+    bn_sigs   = [e for e in all_entries if e.get("exchange") == "Binance"]
+    mexc_wins = sum(1 for e in mexc_sigs if e["success"])
+    bn_wins   = sum(1 for e in bn_sigs   if e["success"])
 
-    lines = [f"📊 *Daily Symbol Report*\n{date} UTC\n"]
-    lines.append(
-        f"🔔 Active ({total} symbols)\n"
-        f"✅ {success} success  ❌ {miss} miss  "
-        f"avg peak *+{avg_pk:.2f}%*\n"
-    )
-    for e in all_entries[:20]:   # max 20 lines
-        base = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
-        icon = "✅" if e["success"] else "❌"
-        act  = " 🔄" if e.get("active") else ""
-        h    = e["elapsed"] // 3600
-        m    = (e["elapsed"] % 3600) // 60
-        t_str = f"{h}h {m}m" if h else f"{m}m"
-        lines.append(
-            f"{icon} *{base}* entry ${_fp(e['entry'])} "
-            f"max *+{e['max']:.2f}%* ⏱ {t_str}{act}"
-        )
-    if total > 20:
-        lines.append(f"+{total - 20} more")
+    # Best / worst
+    completed = [e for e in all_entries if not e.get("active")]
+    best  = max(completed, key=lambda x: x["max"],  default=None)
+    worst = min(completed, key=lambda x: x["max"],  default=None)
 
-    lines.append(f"\n_Report sent daily at 23:00 UTC_")
+    # Milestone breakdown (among successes)
+    ms10  = sum(1 for e in all_entries if e["max"] >= 10)
+    ms20  = sum(1 for e in all_entries if e["max"] >= 20)
+    ms50  = sum(1 for e in all_entries if e["max"] >= 50)
+
+    # Filter stats for the day
+    total_filtered = sum(daily_diag.values())
+    top_filters = sorted(daily_diag.items(), key=lambda x: -x[1])[:5]
+    filter_str = "  ".join(f"{k}={v}" for k, v in top_filters) if top_filters else "none"
+
+    lines = [
+        f"📊 *MAFIO Daily Report*",
+        f"📅 {date} UTC  ·  {REPORT_HOUR:02d}:00",
+        f"━━━━━━━━━━━━━━━━━━━━",
+        f"",
+        f"🔔 Signals sent: *{total}*",
+        f"✅ Win (≥5%): *{success}*  ❌ Miss: *{miss}*",
+        f"🎯 Win Rate: *{win_rate:.1f}%*",
+        f"📈 Avg Peak: *+{avg_pk:.2f}%*",
+        f"",
+        f"🏆 Milestones reached:",
+        f"  +10%: {ms10}  |  +20%: {ms20}  |  +50%: {ms50}",
+        f"",
+        f"📡 Exchange breakdown:",
+        f"  🟠 MEXC:    {len(mexc_sigs)} signals, {mexc_wins} wins",
+        f"  🟡 Binance: {len(bn_sigs)} signals, {bn_wins} wins",
+        f"",
+    ]
+
+    if best:
+        b = best["sym"][:-4] if best["sym"].endswith("USDT") else best["sym"]
+        lines.append(f"🚀 Best:  *#{b}*  +{best['max']:.2f}%"
+                     f"  ({best.get('exchange','?')})")
+    if worst and worst is not best:
+        w = worst["sym"][:-4] if worst["sym"].endswith("USDT") else worst["sym"]
+        lines.append(f"💀 Worst: *#{w}*  +{worst['max']:.2f}%"
+                     f"  ({worst.get('exchange','?')})")
+
+    lines += [
+        f"",
+        f"🚫 Filtered today: *{total_filtered}*",
+        f"  Top: {filter_str}",
+        f"━━━━━━━━━━━━━━━━━━━━",
+    ]
+
     send("\n".join(lines))
-    log.info("Daily report sent: %d symbols, %d success, %d miss", total, success, miss)
-    # Reset daily results after sending
+    log.info("Daily report: signals=%d wins=%d win_rate=%.1f%% filtered=%d",
+             total, success, win_rate, total_filtered)
+
+    # Reset for next day
     daily_results = []
+    daily_diag.clear()
+    save_state()
 
 
 def _tstr(e):
@@ -1069,6 +1122,9 @@ def slow_scan(all_t):
     if _diag:
         parts = sorted(_diag.items(), key=lambda x: -x[1])
         log.info("DIAG: %s", " | ".join(f"{k}={v}" for k, v in parts))
+        # Accumulate for daily report
+        for k, v in _diag.items():
+            daily_diag[k] = daily_diag.get(k, 0) + v
 
 # ══════════════════════════════════════════════════════
 #  MAIN
@@ -1129,10 +1185,9 @@ def main():
 
             check_milestones(all_t)
 
-            # ── Daily Report at 23:00 UTC ─────────────
-            utc_h = datetime.now(timezone.utc).hour
-            utc_m = datetime.now(timezone.utc).minute
-            if utc_h == 23 and utc_m == 0 and now - last_report > 3600:
+            # ── Daily Report at REPORT_HOUR UTC (default 12:00) ──────────
+            _utc = datetime.now(timezone.utc)
+            if _utc.hour == REPORT_HOUR and _utc.minute == 0 and now - last_report > 3600:
                 last_report = now
                 send_daily_report()
 
