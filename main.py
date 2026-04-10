@@ -481,7 +481,8 @@ def build_signal(sym, price, change, buy_v, sell_v,
                  spike, move, exchange, tier_name, ema_bull,
                  high24=0.0, low24=0.0, badge="🔔1",
                  funding_label="Spot", ob_label="⚪ Balanced", ob_pct=50,
-                 score=0.0, moonshot=False, momentum=False):
+                 score=0.0, moonshot=False, momentum=False, vol_explosion=False,
+                 interval="1h"):
     global signal_count
     signal_count += 1
 
@@ -517,6 +518,8 @@ def build_signal(sym, price, change, buy_v, sell_v,
     # Score label
     if moonshot:
         score_label = f"🚀 *MOONSHOT* · Score: `{score}/10`"
+    elif vol_explosion:
+        score_label = f"🌋 *VOLUME EXPLOSION* · Score: `{score}/10`"
     elif momentum:
         score_label = f"⚡ *MOMENTUM BYPASS* · Score: `{score}/10`"
     elif score >= 8.5:
@@ -526,19 +529,21 @@ def build_signal(sym, price, change, buy_v, sell_v,
     else:
         score_label = f"🔵 Score: `{score}/10`"
 
+    _tf = "1m" if interval == "1m" else "1h"
+
     return (
         f"{'━' * 20}\n"
         f"💀 *MAFIO SNIPER* 📡\n"
         f"\n"
         f"🆕 *#{base}* 💀 · Signal #{signal_count} {badge}\n"
         f"💰 Price: `${_fp(price)}`\n"
-        f"📈 1h Move: `+{move:.2f}%` ⚡\n"
+        f"📈 {_tf} Move: `+{move:.2f}%` ⚡\n"
         f"📍 Position: `%{pos_from_bottom} from Bottom` {pos_icon}\n"
         f"\n"
         f"⚡ Volume: `{spike:.1f}x` above avg\n"
         f"{int_icon} Interest: {interest}\n"
         f"📊 Ratio: `{ratio:.1f}x` 🔥\n"
-        f"💹 1h Flow:\n"
+        f"💹 {_tf} Flow:\n"
         f"  📥 In:  `{_fv(buy_v)}`\n"
         f"  📤 Out: `{_fv(sell_v)}`\n"
         f"  ▲ Net: `+{_fv(net)}` ✅\n"
@@ -932,11 +937,18 @@ def _check(sym, ticker, interval):
     _ratio_bypass   = 5.0 if exchange == "MEXC" else 8.0
     momentum_bypass = (ratio >= _ratio_bypass and pos24 < 0.85)
 
+    # Volume Explosion: 10x+ spike = extraordinary event, bypass soft filters
+    # MDT/OXT type: volume explodes BEFORE the price move fully shows in ratio
+    volume_explosion = (spike >= 10.0 and pos24 < 0.75)
+
     if is_moonshot:
         if ratio < 1.5: _rej("low_ratio"); return
     elif momentum_bypass:
         log.debug("MOMENTUM_BYPASS %s ratio=%.1fx net=%s pos=%.0f%%",
                   sym, ratio, _fv(net), pos24 * 100)
+    elif volume_explosion:
+        log.debug("VOL_EXPLOSION %s spike=%.1fx net=%s pos=%.0f%%",
+                  sym, spike, _fv(net), pos24 * 100)
     else:
         if ratio < ratio_min: _rej("low_ratio"); return
         if net   < net_min:   _rej("low_net"); return
@@ -945,14 +957,14 @@ def _check(sym, ticker, interval):
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
     # Absorption bypass: low bids forgiven when net flow is overwhelming (like "4" token +30%)
     absorption = (net >= net_min * 3 and ob_spot >= 0.45)
-    if ob_spot < 0.46 and not absorption and not is_moonshot and not momentum_bypass:
+    if ob_spot < 0.46 and not absorption and not is_moonshot and not momentum_bypass and not volume_explosion:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         ob_fut = fetch_ob_imbalance(sym, f"{BINANCE_FUTURES}/fapi/v1", levels=20)
     else:
         ob_fut = fetch_mexc_fut_ob(sym, levels=20)
     ob_score = ob_spot * 0.7 + ob_fut * 0.3
-    if ob_score < ctx["ob_min"]:
+    if ob_score < ctx["ob_min"] and not is_moonshot and not volume_explosion:
         _rej("ob_low"); return
     if ob_spot > 0.58:
         ob_label = "🟢 Buyers"
@@ -968,7 +980,7 @@ def _check(sym, ticker, interval):
     ema_bull = True
 
     # Multi-scanner confirmation badge
-    scanner = "fast" if interval == "5m" else "slow"
+    scanner = "fast" if interval in ("1m", "5m") else "slow"
     _, badge = _register_confirm(sym, scanner)
 
     # Confidence score
@@ -981,7 +993,9 @@ def _check(sym, ticker, interval):
                        badge=badge, funding_label=funding_label,
                        ob_label=ob_label, ob_pct=int(ob_spot * 100),
                        score=score, moonshot=is_moonshot,
-                       momentum=momentum_bypass)
+                       momentum=momentum_bypass,
+                       vol_explosion=volume_explosion,
+                       interval=interval)
     if not send(msg):
         log.error("SIGNAL SEND FAILED for %s — not tracking to avoid ghost signals", sym)
         return
@@ -1220,7 +1234,7 @@ def main():
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
         f"📡 Exchange: *MEXC* 🟠{'  +  *Binance* 🟡' if USE_BINANCE else ''}\n"
-        f"⚡ Fast scan (5m): every {FAST_SCAN_S}s\n"
+        f"⚡ Fast scan (1m): every {FAST_SCAN_S}s\n"
         f"📊 Slow scan (1h): every {SLOW_SCAN_S//60}min\n"
         "📊 Tiers: Micro / Small / Mid / Large cap\n"
         "📈 Market Bias: Breadth + CVD + Taker-buy filter\n"
