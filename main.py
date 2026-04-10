@@ -23,9 +23,10 @@ REDIS_TOKEN    = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
 REDIS_KEY      = "mafio_v31"
 PROXY_URL      = os.getenv("PROXY_URL", "")   # e.g. http://user:pass@host:port
 
-FAST_SCAN_S = 30    # every 30s
-SLOW_SCAN_S = 300   # every 5min (1h klines)
-COOLDOWN    = 7200  # 2h per coin
+FAST_SCAN_S      = 15    # every 15s — faster than 30s, safer than 5s for API limits
+SLOW_SCAN_S      = 300   # every 5min (1h klines)
+COOLDOWN         = 7200  # 2h per coin
+FAST_TICKER_MOVE = 0.5   # 30s price delta to trigger fast scan (was 1.0 — catches ILV earlier)
 
 # ── Tier thresholds (from real trade analysis) ────────
 # Format: (24h_vol_max, vol_spike_min, flow_ratio_min, net_flow_min)
@@ -44,7 +45,6 @@ TIERS = [
     {"name": "Large",  "vol_max": 9e99,        "vol_min": 15_000_000,"spike": 2.2, "ratio": 1.8, "net": 250_000},
 ]
 
-FAST_TICKER_MOVE = 1.0   # 30s price delta to trigger 5m klines fetch
 FLOW_CANDLES     = 3     # candles for flow calculation
 MAX_PUMP_24H     = 60.0  # skip already-pumped coins
 LATE_ENTRY_PCT   = 0.92  # skip if price in top 8% of 24h range
@@ -87,6 +87,7 @@ _multi_confirm       : Dict[str, dict] = {}   # {sym: {"count": N, "scanners": [
 MULTI_CONFIRM_WINDOW = 1800  # 30 min window for multi-scanner confirmation
 _funding_cache       : Dict[str, dict] = {}   # {sym: {"rate": float, "label": str, "ts": float}}
 FUNDING_TTL          = 300   # refresh funding rate every 5 min
+_signal_dedup        : Dict[str, float] = {}  # {sym: ts} — 60s dedup window (FAST_SCAN_S retrigger guard)
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -717,6 +718,11 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
 
 def _check(sym, ticker, interval):
     now      = time.time()
+
+    # ── Dedup: prevent double-signal within 60s (protects against fast-scan retrigger) ──
+    if now - _signal_dedup.get(sym, 0) < 60:
+        return   # silent — not a filter reject, just rate-limit protection
+
     price    = ticker["price"]
     vol_24h  = ticker["vol"]
     change   = ticker["change"]
@@ -774,6 +780,15 @@ def _check(sym, ticker, interval):
     if not should_signal(tier["name"], market_bias):
         _rej("bias_gate"); return
 
+    # ── Distance from 24h low: pre-klines guard (no API call) ────────────
+    # ROLL pattern: price already 40%+ above daily low with distribution wicks → reject
+    # Thresholds are tier-aware: small caps have larger intraday ranges than large caps
+    if ticker["low24"] > 0:
+        _rise_pct = (price - ticker["low24"]) / ticker["low24"] * 100
+        _dist_max = {"Micro": 55.0, "Small": 45.0, "Mid": 35.0, "Large": 25.0}.get(tier["name"], 35.0)
+        if _rise_pct > _dist_max:
+            _rej("far_from_low"); return
+
     # ── Step 1: Klines FIRST (1 API call — main filter) ──────────────────
     candles = fetch_klines(sym, base_url, interval=interval, limit=25)
     if len(candles) < 10: _rej("no_klines"); return
@@ -813,6 +828,15 @@ def _check(sym, ticker, interval):
 
     if move < move_min: _rej("low_move"); return
 
+    # ── Volume-adjusted ratio: ILV pattern — big spike + lower ratio at breakout start ──
+    # High spike (≥5x) = institutional volume → accept lower ratio (early accumulation)
+    # Low spike (<2x)  = weak momentum     → require stronger ratio confirmation
+    if not funding_bullish:
+        if spike >= 5.0:
+            ratio_min = max(1.5, ratio_min * 0.55)   # High momentum: volume is the signal
+        elif spike < 2.0:
+            ratio_min = max(ratio_min, 3.5)           # Weak spike: ratio must compensate
+
     # ── Pre-check real ratio for Super-Ratio Bypass ────────────────────
     _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
                                             minutes=60 if interval in ("60m", "1h") else 10)
@@ -831,6 +855,21 @@ def _check(sym, ticker, interval):
         sc_close_pct = 0.5
     if sc_close_pct < 0.50:
         _rej("dump_wick"); return
+
+    # Wick distribution: 3+ candles with long upper wicks in last 5 = sellers distributing
+    # (ROLL pattern: huge upper wicks = smart money offloading on retail buyers)
+    _bad_wicks = 0
+    for _c in candles[-5:]:
+        try:
+            _o, _h, _cl = float(_c[1]), float(_c[2]), float(_c[4])
+            _body  = abs(_cl - _o)
+            _upper = _h - max(_o, _cl)
+            if _body > 0 and _upper / _body > 1.5:
+                _bad_wicks += 1
+        except Exception:
+            pass
+    if _bad_wicks >= 3:
+        _rej("wick_distribution"); return
 
     # ── Pump & Dump filter ────────────────────────────────────────────────
     rng24 = ticker["high24"] - ticker["low24"]
@@ -938,6 +977,7 @@ def _check(sym, ticker, interval):
              sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
 
     # Save state AFTER confirmed delivery — no tracking without notification
+    _signal_dedup[sym] = now   # dedup: block same coin for 60s even if send fails next time
     alerted[sym] = now
     tracking[sym] = {
         "entry":    price,
