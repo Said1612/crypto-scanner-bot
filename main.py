@@ -23,7 +23,7 @@ REDIS_TOKEN    = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
 REDIS_KEY      = "mafio_v31"
 PROXY_URL      = os.getenv("PROXY_URL", "")   # e.g. http://user:pass@host:port
 
-FAST_SCAN_S      = 15    # every 15s — faster than 30s, safer than 5s for API limits
+FAST_SCAN_S      = 5     # every 5s — confirmed working: catches REPAI/NEOS/BLINKY type explosions
 SLOW_SCAN_S      = 300   # every 5min (1h klines)
 COOLDOWN         = 7200  # 2h per coin
 FAST_TICKER_MOVE = 0.5   # 30s price delta to trigger fast scan (was 1.0 — catches ILV earlier)
