@@ -480,7 +480,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
                  spike, move, exchange, tier_name, ema_bull,
                  high24=0.0, low24=0.0, badge="🔔1",
                  funding_label="Spot", ob_label="⚪ Balanced", ob_pct=50,
-                 score=0.0, moonshot=False):
+                 score=0.0, moonshot=False, momentum=False):
     global signal_count
     signal_count += 1
 
@@ -516,6 +516,8 @@ def build_signal(sym, price, change, buy_v, sell_v,
     # Score label
     if moonshot:
         score_label = f"🚀 *MOONSHOT* · Score: `{score}/10`"
+    elif momentum:
+        score_label = f"⚡ *MOMENTUM BYPASS* · Score: `{score}/10`"
     elif score >= 8.5:
         score_label = f"🚀 Whale Action · Score: `{score}/10`"
     elif score >= 7.0:
@@ -751,8 +753,8 @@ def _check(sym, ticker, interval):
     # ENJ/TNSR/TAO on Binance: 1.8x spike = hundreds of millions $ of flow
     # MEXC coins need stricter spike since baseline volume is smaller
     if exchange == "Binance":
-        spike_min *= 0.80   # 20% looser spike for Binance
-        net_min   *= 0.60   # 40% looser net (Binance mid-caps have less flow than MEXC hype coins)
+        spike_min *= 0.80                         # 20% looser spike for large baseline volume
+        net_min    = max(net_min * 0.40, 3_000)  # Sniper: floor $3K to catch early Binance moves
 
     # ── Late entry filter (adaptive: looser in bull, stricter in bear) ────
     rng = ticker["high24"] - ticker["low24"]
@@ -862,18 +864,25 @@ def _check(sym, ticker, interval):
         (pos24 < 0.10 and net > 60_000)        # Bottom sniper: <10% pos + strong flow
     )
 
-    if not is_moonshot:
+    # Momentum Bypass: ratio ≥ 8x + price not near absolute top = smart money early entry
+    # Catches NOM/OXT type: small net flow but heavy institutional directional pressure
+    # Trap guard: pos24 < 0.85 ensures we are NOT buying at the absolute peak
+    momentum_bypass = (ratio >= 8.0 and pos24 < 0.85)
+
+    if is_moonshot:
+        if ratio < 1.5: _rej("low_ratio"); return
+    elif momentum_bypass:
+        log.debug("MOMENTUM_BYPASS %s ratio=%.1fx net=%s pos=%.0f%%",
+                  sym, ratio, _fv(net), pos24 * 100)
+    else:
         if ratio < ratio_min: _rej("low_ratio"); return
         if net   < net_min:   _rej("low_net"); return
-    else:
-        # Moonshot: still require minimum ratio floor
-        if ratio < 1.5: _rej("low_ratio"); return
 
     # ── Step 3: Order book imbalance (spot 70% + futures 30%) ────────────
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
     # Absorption bypass: low bids forgiven when net flow is overwhelming (like "4" token +30%)
     absorption = (net >= net_min * 3 and ob_spot >= 0.45)
-    if ob_spot < 0.46 and not absorption and not is_moonshot:
+    if ob_spot < 0.46 and not absorption and not is_moonshot and not momentum_bypass:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         ob_fut = fetch_ob_imbalance(sym, f"{BINANCE_FUTURES}/fapi/v1", levels=20)
@@ -908,7 +917,8 @@ def _check(sym, ticker, interval):
                        high24=ticker["high24"], low24=ticker["low24"],
                        badge=badge, funding_label=funding_label,
                        ob_label=ob_label, ob_pct=int(ob_spot * 100),
-                       score=score, moonshot=is_moonshot)
+                       score=score, moonshot=is_moonshot,
+                       momentum=momentum_bypass)
     if not send(msg):
         log.error("SIGNAL SEND FAILED for %s — not tracking to avoid ghost signals", sym)
         return
@@ -994,22 +1004,27 @@ def bias_label(score: int) -> str:
 
 def get_market_ctx(bias: int) -> dict:
     """
-    Returns adaptive thresholds based on market bias.
+    Returns adaptive thresholds based on market bias — Sniper Mode active in Bull conditions.
 
-    Strong Bull (≥60) : loose filters — momentum market, coins near highs are valid
-    Bull      (25-59) : relaxed filters
-    Neutral   (-24-24): standard filters
-    Bear      (-25-59): strict filters — only high-conviction signals
-    Strong Bear (<-60): very strict — almost only funding_bullish signals pass
+    Strong Bull (≥60)  : SNIPER — max aggression, late_pct=0.95, loose spike/ob
+    Bullish    (25-59) : SNIPER — late_pct=0.93, spike_mult=0.65, ob_min=0.37
+    Mild Bull   (5-24) : Relaxed — late_pct=0.91, moderate filters
+    Neutral   (-24-4)  : Standard filters
+    Bear      (-25-59) : Strict — only high-conviction signals
+    Strong Bear (<-60) : Very strict — almost only funding_bullish signals pass
     """
     if bias >= 60:
-        return {"pos_limit": 0.75, "crash_limit": 25.0,
-                "spike_mult": 0.65, "ratio_mult": 0.85, "ob_min": 0.38,
-                "move_min": 0.0,  "late_pct": 0.92}  # Strong Bull
+        return {"pos_limit": 0.82, "crash_limit": 30.0,
+                "spike_mult": 0.55, "ratio_mult": 0.75, "ob_min": 0.35,
+                "move_min": 0.0,  "late_pct": 0.95}  # Strong Bull — Sniper Mode
     if bias >= 25:
-        return {"pos_limit": 0.72, "crash_limit": 20.0,
-                "spike_mult": 0.80, "ratio_mult": 0.80, "ob_min": 0.40,
-                "move_min": 0.5,  "late_pct": 0.90}  # Bullish: ratio is quality gate
+        return {"pos_limit": 0.78, "crash_limit": 22.0,
+                "spike_mult": 0.65, "ratio_mult": 0.75, "ob_min": 0.37,
+                "move_min": 0.0,  "late_pct": 0.93}  # Bullish — Sniper Mode
+    if bias >= 5:
+        return {"pos_limit": 0.72, "crash_limit": 18.0,
+                "spike_mult": 0.80, "ratio_mult": 0.88, "ob_min": 0.38,
+                "move_min": 0.5,  "late_pct": 0.91}  # Mild Bullish
     if bias >= -24:
         return {"pos_limit": 0.65, "crash_limit": 12.0,
                 "spike_mult": 1.00, "ratio_mult": 1.00, "ob_min": 0.40,
@@ -1021,7 +1036,7 @@ def get_market_ctx(bias: int) -> dict:
     # Strong Bear
     return     {"pos_limit": 0.50, "crash_limit":  5.0,
                 "spike_mult": 1.30, "ratio_mult": 1.20, "ob_min": 0.50,
-                "move_min": 2.5,  "late_pct": 0.85}  # Strong Bear: very strict
+                "move_min": 2.5,  "late_pct": 0.82}  # Strong Bear: very strict
 
 
 def should_signal(tier_name: str, bias: int) -> bool:
