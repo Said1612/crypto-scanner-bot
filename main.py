@@ -578,6 +578,17 @@ def check_milestones(all_t):
                 info["hit"].add(ms)
             _fire_ms(sym, pending[-1], gain, t["price"], info["entry"],
                      int(now - info["t0"]), info["exchange"])
+        # ── Peak Reversal Alert ───────────────────────────────────────────
+        # If peak gain was ≥8% but price dropped 7%+ from that peak → EXIT warning
+        # CATI pattern: explodes +19% then falls back in minutes
+        peak = info.get("max", 0.0)
+        if peak >= 8.0 and not info.get("rev_alerted"):
+            peak_price   = info["entry"] * (1 + peak / 100)
+            drop_from_pk = (peak_price - t["price"]) / peak_price * 100
+            if drop_from_pk >= 7.0:
+                info["rev_alerted"] = True
+                _fire_reversal(sym, gain, peak, t["price"], info["entry"],
+                               int(now - info["t0"]), info["exchange"])
     for s in expired:
         info = tracking.pop(s, None)
         if info:
@@ -716,6 +727,32 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
     )
     log.info("MS %-14s +%d%% max=+%.2f%% in %s [%s]",
              sym, ms, gain, _tstr(elapsed), exchange)
+
+
+def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange):
+    """
+    Alert fired when price drops ≥7% from its tracked peak — flash pumps like CATI.
+    Warns trader to consider exiting before further losses.
+    Only fires once per signal (rev_alerted flag).
+    """
+    base    = sym[:-4]
+    ex_icon = "🟡" if exchange == "Binance" else "🟠"
+    drop_from_entry = gain   # current gain (could be negative now)
+    send(
+        f"⚠️ *REVERSAL WARNING* ⚠️\n"
+        f"*#{base}USDT* — Flash pump reversing\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏔 Peak gain:   +{peak:.1f}%\n"
+        f"📉 Now:         {drop_from_entry:+.2f}% from entry\n"
+        f"💰 Price now:   ${_fp(now_price)}\n"
+        f"🏁 Entry:       ${_fp(entry)}\n"
+        f"⏱ Time in:      {_tstr(elapsed)}\n"
+        f"💡 Consider exiting — price fell 7%+ from peak\n"
+        f"{ex_icon} {exchange}"
+    )
+    log.info("REVERSAL %-12s peak=+%.1f%% now=%+.2f%% in %s [%s]",
+             sym, peak, gain, _tstr(elapsed), exchange)
+
 
 # ══════════════════════════════════════════════════════
 #  CORE CHECK
