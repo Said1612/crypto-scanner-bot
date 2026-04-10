@@ -757,9 +757,13 @@ def _check(sym, ticker, interval):
 
     # ── Exchange-specific sensitivity (fully isolated thresholds) ───────────
     if exchange == "Binance":
-        # Binance: large-cap baseline volume → loosen spike, $3K floor net
-        spike_min *= 0.80
-        net_min    = max(net_min * 0.40, 3_000)
+        # Binance large-caps: high baseline volume, efficient 2-sided market
+        # → spike fires less dramatically, ratio lower, net scales with coin size
+        spike_min *= 0.70                              # 30% easier (was 20%) — BTC-type spikes are subtle
+        ratio_min *= 0.85                              # 15% easier ratio — Binance market is 2-sided
+        # Proportional net: 0.25% of daily volume, capped at $80K, floor $5K
+        # Scales naturally: $10M vol → $25K | $50M vol → $62.5K | $200M vol → $80K
+        net_min = min(max(vol_24h * 0.0025, 5_000), 80_000)
     else:
         # MEXC: small-cap incubator — $1K flow can explode a micro coin +50%
         # Early accumulation matters more than raw dollar volume
@@ -782,10 +786,14 @@ def _check(sym, ticker, interval):
 
     # ── Distance from 24h low: pre-klines guard (no API call) ────────────
     # ROLL pattern: price already 40%+ above daily low with distribution wicks → reject
-    # Thresholds are tier-aware: small caps have larger intraday ranges than large caps
+    # Binance large-caps consolidate at higher levels → more permissive thresholds
+    # MEXC small-caps: manipulation starts from low → stricter thresholds
     if ticker["low24"] > 0:
         _rise_pct = (price - ticker["low24"]) / ticker["low24"] * 100
-        _dist_max = {"Micro": 55.0, "Small": 45.0, "Mid": 35.0, "Large": 25.0}.get(tier["name"], 35.0)
+        if exchange == "Binance":
+            _dist_max = {"Micro": 65.0, "Small": 55.0, "Mid": 45.0, "Large": 40.0}.get(tier["name"], 45.0)
+        else:
+            _dist_max = {"Micro": 55.0, "Small": 45.0, "Mid": 35.0, "Large": 25.0}.get(tier["name"], 35.0)
         if _rise_pct > _dist_max:
             _rej("far_from_low"); return
 
