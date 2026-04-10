@@ -749,16 +749,21 @@ def _check(sym, ticker, interval):
     spike_min *= ctx["spike_mult"]
     ratio_min *= ctx["ratio_mult"]
 
-    # ── Binance sensitivity: large baseline volume → loosen spike filter ──
-    # ENJ/TNSR/TAO on Binance: 1.8x spike = hundreds of millions $ of flow
-    # MEXC coins need stricter spike since baseline volume is smaller
+    # ── Exchange-specific sensitivity (fully isolated thresholds) ───────────
     if exchange == "Binance":
-        spike_min *= 0.80                         # 20% looser spike for large baseline volume
-        net_min    = max(net_min * 0.40, 3_000)  # Sniper: floor $3K to catch early Binance moves
+        # Binance: large-cap baseline volume → loosen spike, $3K floor net
+        spike_min *= 0.80
+        net_min    = max(net_min * 0.40, 3_000)
+    else:
+        # MEXC: small-cap incubator — $1K flow can explode a micro coin +50%
+        # Early accumulation matters more than raw dollar volume
+        net_min    = max(net_min * 0.20, 1_000)   # Radar: floor $1K
+        spike_min *= 0.90                          # Slightly easier spike (smaller MEXC baseline)
 
-    # ── Late entry filter (adaptive: looser in bull, stricter in bear) ────
+    # ── Late entry: MEXC always 0.95 (catches early breakouts) | Binance adaptive ──
+    _late_pct = 0.95 if exchange == "MEXC" else ctx["late_pct"]
     rng = ticker["high24"] - ticker["low24"]
-    if rng > 0 and (price - ticker["low24"]) / rng > ctx["late_pct"]:
+    if rng > 0 and (price - ticker["low24"]) / rng > _late_pct:
         _rej("late_entry"); return
 
     # ── Quick vol floor (no API call) ─────────────────────────────────────
@@ -800,6 +805,11 @@ def _check(sym, ticker, interval):
         move_min  = -5.0              # funding bullish: allow dip buying
     else:
         move_min  = ctx["move_min"]   # adaptive: 0.5% bull → 2.5% bear
+
+    # MEXC Micro/Small: relax move floor — tiny initial move can precede +50% explosion
+    # (NOM/MDT pattern: starts at 0.3% move → fires to +45%)
+    if exchange == "MEXC" and tier["name"] in ("Micro", "Small"):
+        move_min = min(move_min, 0.3)
 
     if move < move_min: _rej("low_move"); return
 
@@ -864,10 +874,11 @@ def _check(sym, ticker, interval):
         (pos24 < 0.10 and net > 60_000)        # Bottom sniper: <10% pos + strong flow
     )
 
-    # Momentum Bypass: ratio ≥ 8x + price not near absolute top = smart money early entry
-    # Catches NOM/OXT type: small net flow but heavy institutional directional pressure
+    # Momentum Bypass: smart money early entry — MEXC threshold 5x (more sensitive)
+    # Binance threshold 8x (larger baseline noise, need stronger confirmation)
     # Trap guard: pos24 < 0.85 ensures we are NOT buying at the absolute peak
-    momentum_bypass = (ratio >= 8.0 and pos24 < 0.85)
+    _ratio_bypass   = 5.0 if exchange == "MEXC" else 8.0
+    momentum_bypass = (ratio >= _ratio_bypass and pos24 < 0.85)
 
     if is_moonshot:
         if ratio < 1.5: _rej("low_ratio"); return
