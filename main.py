@@ -48,7 +48,7 @@ TIERS = [
 FLOW_CANDLES     = 3     # candles for flow calculation
 MAX_PUMP_24H     = 60.0  # skip already-pumped coins
 LATE_ENTRY_PCT   = 0.92  # skip if price in top 8% of 24h range
-REPORT_HOUR      = int(os.getenv("REPORT_HOUR", "12"))  # UTC hour for daily report
+REPORT_HOUR      = int(os.getenv("REPORT_HOUR", "0"))   # UTC hour — set 22 for UTC+2, 21 for UTC+3
 
 MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
                125, 150, 175, 200, 250, 300, 400, 500]
