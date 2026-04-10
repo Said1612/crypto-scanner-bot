@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-🎯 MAFIO Liquidity Scanner v3.1
+🎯 MAFIO SNIPER
 MEXC only — works on Railway without IP restrictions
 Detects liquidity entry by tier: Micro / Small / Mid / Large cap
 Based on analysis of real Wolf Flow trades (Mar-Apr 2026)
@@ -528,7 +528,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
 
     return (
         f"{'━' * 20}\n"
-        f"💀 *MAFIO SNIPER 15.2* 📡\n"
+        f"💀 *MAFIO SNIPER* 📡\n"
         f"\n"
         f"🆕 *#{base}* 💀 · Signal #{signal_count} {badge}\n"
         f"💰 Price: `${_fp(price)}`\n"
@@ -1198,7 +1198,7 @@ def slow_scan(all_t):
 
 def main():
     global last_fast, last_slow
-    log.info("🎯 MAFIO Liquidity Scanner v3.1 — starting")
+    log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     load_state()
 
