@@ -834,6 +834,11 @@ def _check(sym, ticker, interval):
     if exchange == "MEXC" and tier["name"] in ("Micro", "Small"):
         move_min = min(move_min, 0.3)
 
+    # Fast scan (1m klines): a 0.5% move in 1 minute = explosive beginning
+    # Wolf Flow FF entry was 15 min late because 5m kline was not yet complete
+    if interval == "1m":
+        move_min = min(move_min, 0.5)
+
     if move < move_min: _rej("low_move"); return
 
     # ── Volume-adjusted ratio: ILV pattern — big spike + lower ratio at breakout start ──
@@ -1151,7 +1156,7 @@ def fast_scan(all_t):
     if not movers: return
     movers.sort(key=lambda x: -x[1])
     for sym, _, ticker in movers[:30]:
-        _check(sym, ticker, "5m")
+        _check(sym, ticker, "1m")   # 1m klines: candle completes every 60s → spike visible immediately
         time.sleep(0.05)
 
 # ══════════════════════════════════════════════════════
