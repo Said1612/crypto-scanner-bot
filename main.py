@@ -26,7 +26,7 @@ PROXY_URL      = os.getenv("PROXY_URL", "")   # e.g. http://user:pass@host:port
 FAST_SCAN_S      = 5     # every 5s — confirmed working: catches REPAI/NEOS/BLINKY type explosions
 SLOW_SCAN_S      = 300   # every 5min (1h klines)
 COOLDOWN         = 7200  # 2h per coin
-FAST_TICKER_MOVE = 0.5   # 30s price delta to trigger fast scan (was 1.0 — catches ILV earlier)
+FAST_TICKER_MOVE = 0.3   # 5s price delta trigger — lowered 0.5→0.3 to catch gradual pumps (TRU/CTSI/DUSK)
 
 # ── Tier thresholds (from real trade analysis) ────────
 # Format: (24h_vol_max, vol_spike_min, flow_ratio_min, net_flow_min)
@@ -76,6 +76,7 @@ tracking      : Dict[str, dict]  = {}
 daily_results : List[dict]       = []   # completed signals for daily report
 daily_diag    : Dict[str, int]   = {}   # accumulated filter rejections for the day
 last_fast     = 0.0
+last_mid      = 0.0
 last_slow     = 0.0
 last_bias_log = 0.0
 last_report   = 0.0   # last daily report sent (unix ts)
@@ -830,8 +831,15 @@ def _check(sym, ticker, interval):
         net_min    = max(net_min * 0.20, 2_000)   # Radar: floor $2K
         spike_min *= 0.90                          # Slightly easier spike (smaller MEXC baseline)
 
-    # ── Late entry: MEXC always 0.95 (catches early breakouts) | Binance adaptive ──
-    _late_pct = 0.95 if exchange == "MEXC" else ctx["late_pct"]
+    # ── Late entry filter ────────────────────────────────────────────────────
+    # MEXC: 0.95 (micro-caps pump-dump fast — top 5% = too late)
+    # Binance: 0.97 fixed — continuous breakouts (TRU/CTSI/DUSK) run past 93% of range
+    #   ctx["late_pct"] was 0.88-0.95 for Binance → missed all gradual Binance pumps
+    #   Wick/OB filters handle true pump-dumps, so 0.97 is safe
+    if exchange == "MEXC":
+        _late_pct = 0.95
+    else:
+        _late_pct = 0.97   # Binance: only block absolute top 3% of 24h range
     rng = ticker["high24"] - ticker["low24"]
     if rng > 0 and (price - ticker["low24"]) / rng > _late_pct:
         _rej("late_entry"); return
@@ -1237,6 +1245,33 @@ def fast_scan(all_t):
         time.sleep(0.05)
 
 # ══════════════════════════════════════════════════════
+#  MID SCAN — 90s, 5m klines
+#  Fills the gap: fast_scan misses gradual pumps (TRU/CTSI/DUSK type)
+#  slow_scan sees them too late (already at 90%+ of range → late_entry block)
+#  mid_scan checks top 60 movers every 90s with 5m klines → catches momentum early
+# ══════════════════════════════════════════════════════
+
+MID_SCAN_S = 90   # every 90s
+
+def mid_scan(all_t):
+    """
+    Catches gradual pumpers missed by fast_scan (delta < 0.3%) and
+    seen too late by slow_scan (already at 24h peak when 1h kline fires).
+    Runs every 90s on top 60 by 24h change using 5m klines.
+    """
+    # Top movers by 24h change — these are building momentum
+    candidates = sorted(
+        [(s, t) for s, t in all_t.items()
+         if t["vol"] >= 500_000 and 2.0 <= t["change"] <= 55.0],
+        key=lambda x: -x[1]["change"]
+    )[:60]
+    for sym, ticker in candidates:
+        _kl = "5m"   # 5m klines: spike shows in 5-10 min, not 60 min
+        _check(sym, ticker, _kl)
+        time.sleep(0.08)
+
+
+# ══════════════════════════════════════════════════════
 #  SLOW SCAN — 5min, 1h klines
 # ══════════════════════════════════════════════════════
 
@@ -1293,14 +1328,15 @@ def main():
     load_state()
 
     send(
-        "🎯 *MAFIO Liquidity Scanner v3.1*\n"
+        "🎯 *MAFIO SNIPER v3.2*\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
         f"📡 Exchange: *MEXC* 🟠{'  +  *Binance* 🟡' if USE_BINANCE else ''}\n"
-        f"⚡ Fast scan (1m): every {FAST_SCAN_S}s\n"
-        f"📊 Slow scan (1h): every {SLOW_SCAN_S//60}min\n"
+        f"⚡ Fast scan (1m):  every {FAST_SCAN_S}s   δ≥{FAST_TICKER_MOVE}%\n"
+        f"🎯 Mid scan  (5m):  every {MID_SCAN_S}s   top 60 movers\n"
+        f"📊 Slow scan (1h):  every {SLOW_SCAN_S//60}min\n"
         "📊 Tiers: Micro / Small / Mid / Large cap\n"
-        "📈 Market Bias: Breadth + CVD + Taker-buy filter\n"
+        "📈 Market Bias: Breadth + CVD + Taker-buy\n"
         "💰 Funding Rate: Bullish/Bearish detection\n"
         f"🔕 Cooldown: {COOLDOWN//3600}h per coin"
     )
@@ -1353,6 +1389,11 @@ def main():
                 send_daily_report()
 
             fast_scan(all_t)
+
+            global last_mid
+            if now - last_mid >= MID_SCAN_S:
+                last_mid = now
+                mid_scan(all_t)
 
             if now - last_slow >= SLOW_SCAN_S:
                 last_slow = now
