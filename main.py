@@ -236,6 +236,32 @@ def fetch_binance():
     log.warning("Binance fetch failed")
     return {}
 
+def fetch_binance_futures_only(spot_syms):
+    """
+    Binance Futures (FAPI) tickers for coins NOT listed on Binance Spot.
+    Catches Binance Alpha / pre-listing coins (RAVE +146%, etc.) that have
+    a Perp contract but no Spot pair on api.binance.com.
+
+    base_url = FAPI → klines, aggTrades, OB all route to FAPI automatically.
+    """
+    if not USE_BINANCE:
+        return {}
+    data = _get(f"{BINANCE_FUTURES}/fapi/v1/ticker/24hr")
+    if not isinstance(data, list) or len(data) < 10:
+        log.warning("Binance Futures ticker failed")
+        return {}
+    # Re-use _parse: FAPI fields match Spot (lastPrice/priceChangePercent/quoteVolume/highPrice/lowPrice)
+    _fapi_base = f"{BINANCE_FUTURES}/fapi/v1"
+    out = _parse(data, "Binance", _fapi_base)
+    # Mark as futures-only — _check() uses this to skip redundant FAPI OB call
+    for t in out.values():
+        t["futures_only"] = True
+    # Only keep coins not already covered by Spot — avoids overwriting spot OB/liquidity data
+    new_only = {s: t for s, t in out.items() if s not in spot_syms}
+    if new_only:
+        log.info("Binance Futures-only (non-spot): %d new coins", len(new_only))
+    return new_only
+
 def fetch_binance_funding_rate(sym):
     """
     Binance Futures funding rate — endpoint: /fapi/v1/premiumIndex
@@ -1034,7 +1060,10 @@ def _check(sym, ticker, interval):
     if ob_spot < 0.46 and not absorption and not is_moonshot and not momentum_bypass and not volume_explosion:
         _rej("ob_sellers"); return
     if exchange == "Binance":
-        ob_fut = fetch_ob_imbalance(sym, f"{BINANCE_FUTURES}/fapi/v1", levels=20)
+        if ticker.get("futures_only"):
+            ob_fut = ob_spot  # base_url already points to FAPI — no double call
+        else:
+            ob_fut = fetch_ob_imbalance(sym, f"{BINANCE_FUTURES}/fapi/v1", levels=20)
     else:
         ob_fut = fetch_mexc_fut_ob(sym, levels=20)
     ob_score = ob_spot * 0.7 + ob_fut * 0.3
@@ -1379,14 +1408,19 @@ def main():
                 time.sleep(1); continue
             last_fast = now
 
-            all_t = fetch_mexc()
+            _mx = fetch_mexc()
+            all_t = dict(_mx)
             if USE_BINANCE:
                 _bn = fetch_binance()
                 for _sym, _td in _bn.items():
                     if _sym not in all_t or _td["vol"] > all_t[_sym]["vol"]:
                         all_t[_sym] = _td
-                log.info("Tickers: MEXC=%d Binance=%d Total=%d Tracking=%d",
-                         len(all_t) - len(_bn), len(_bn), len(all_t), len(tracking))
+                # Futures-only: Binance Alpha / pre-listing coins (RAVE type)
+                _bn_fut = fetch_binance_futures_only(set(_bn.keys()))
+                for _sym, _td in _bn_fut.items():
+                    all_t[_sym] = _td   # safe: spot_syms excluded upstream
+                log.info("Tickers: MEXC=%d Binance=%d Fut-only=%d Total=%d Tracking=%d",
+                         len(_mx), len(_bn), len(_bn_fut), len(all_t), len(tracking))
             else:
                 log.info("Tickers: MEXC=%d Tracking=%d", len(all_t), len(tracking))
 
