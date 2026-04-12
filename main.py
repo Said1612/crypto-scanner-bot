@@ -798,10 +798,12 @@ def _check(sym, ticker, interval):
     if sym in _alerted_price and _alerted_price[sym] == price:
         _rej("frozen_price"); return
 
-    # Skip already pumped — check BOTH ticker change AND actual 24h range
+    # Skip already pumped — MEXC micro-caps: allow up to 70% (REDO +56% still valid)
+    # Binance: keep 60% (liquid coins at 60%+ are usually done)
+    _max_pump = 70.0 if exchange == "MEXC" else MAX_PUMP_24H
     h24, l24 = ticker["high24"], ticker["low24"]
     range_pump = (h24 - l24) / l24 * 100 if l24 > 0 else 0
-    if change > MAX_PUMP_24H or range_pump > 200.0:
+    if change > _max_pump or range_pump > 200.0:
         _rej("max_pump"); return
     if now - alerted.get(sym, 0) < COOLDOWN: _rej("cooldown"); return
 
@@ -853,15 +855,18 @@ def _check(sym, ticker, interval):
         _rej("bias_gate"); return
 
     # ── Distance from 24h low: pre-klines guard (no API call) ────────────
-    # ROLL pattern: price already 40%+ above daily low with distribution wicks → reject
-    # Binance large-caps consolidate at higher levels → more permissive thresholds
-    # MEXC small-caps: manipulation starts from low → stricter thresholds
+    # ROLL pattern: distribution wicks caught by wick_distribution filter (post-klines)
+    # far_from_low only blocks coins already deep into pump with NO more room
+    # MEXC micro-caps pump +100%+ legitimately (REPAI +100%, PGVERSE +93%)
+    #   → was: Micro=55% → blocked RAVE(57%) and REDO(66%) unfairly
+    # Binance large-caps consolidate at higher levels → most permissive
     if ticker["low24"] > 0:
         _rise_pct = (price - ticker["low24"]) / ticker["low24"] * 100
         if exchange == "Binance":
-            _dist_max = {"Micro": 65.0, "Small": 55.0, "Mid": 45.0, "Large": 40.0}.get(tier["name"], 45.0)
+            _dist_max = {"Micro": 70.0, "Small": 60.0, "Mid": 50.0, "Large": 45.0}.get(tier["name"], 50.0)
         else:
-            _dist_max = {"Micro": 55.0, "Small": 45.0, "Mid": 35.0, "Large": 25.0}.get(tier["name"], 35.0)
+            # MEXC: raised significantly — wick_distribution handles manipulation, not this filter
+            _dist_max = {"Micro": 80.0, "Small": 65.0, "Mid": 50.0, "Large": 35.0}.get(tier["name"], 50.0)
         if _rise_pct > _dist_max:
             _rej("far_from_low"); return
 
@@ -1290,9 +1295,9 @@ def slow_scan(all_t):
                 seen.add(item[0]); out.append(item)
         return out
 
-    # MEXC: keep original 60% pump limit
+    # MEXC: raised to 70% — REDO(+56%) should enter pool | TAP(+357%) still excluded by _check
     # Binance: allow up to 80% (liquid coins can sustain bigger moves)
-    mexc_candidates    = _pool(mexc_t,    MAX_PUMP_24H)
+    mexc_candidates    = _pool(mexc_t,    70.0)
     binance_candidates = _pool(binance_t, 80.0)
 
     # Merge — Binance candidates get their own dedicated slots
