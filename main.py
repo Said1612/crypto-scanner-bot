@@ -799,8 +799,8 @@ def _check(sym, ticker, interval):
         _rej("frozen_price"); return
 
     # Skip already pumped — MEXC micro-caps: allow up to 70% (REDO +56% still valid)
-    # Binance: keep 60% (liquid coins at 60%+ are usually done)
-    _max_pump = 70.0 if exchange == "MEXC" else MAX_PUMP_24H
+    # Binance: allow up to 80% — matches slow_scan pool limit; liquid coins (FF/ILV/LPT) sustain bigger moves
+    _max_pump = 70.0 if exchange == "MEXC" else 80.0
     h24, l24 = ticker["high24"], ticker["low24"]
     range_pump = (h24 - l24) / l24 * 100 if l24 > 0 else 0
     if change > _max_pump or range_pump > 200.0:
@@ -1061,8 +1061,14 @@ def _check(sym, ticker, interval):
     # CATI/ALCX pattern — reverses very fast, needs tighter exit threshold (4% not 5%)
     is_flash = (interval == "1m" and spike >= 8.0 and move >= 3.0)
 
-    # Multi-scanner confirmation badge
-    scanner = "fast" if interval in ("1m", "5m") else "slow"
+    # Multi-scanner confirmation badge — each timeframe is a distinct scanner
+    # fast=1m, mid=5m, slow=1h/60m → coin appearing in 2+ gets 🔔🔔2 badge
+    if interval == "1m":
+        scanner = "fast"
+    elif interval == "5m":
+        scanner = "mid"
+    else:
+        scanner = "slow"
     _, badge = _register_confirm(sym, scanner)
 
     # Confidence score
