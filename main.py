@@ -56,6 +56,8 @@ TRACK_HOURS = 24
 
 STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM"}
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
+# Coins to skip permanently: delisted, suspended, or confirmed manipulation-prone
+BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA"}
 
 MEXC_BASE    = "https://api.mexc.com/api/v3"
 MEXC_FUTURES = "https://contract.mexc.com/api/v1"
@@ -89,6 +91,7 @@ MULTI_CONFIRM_WINDOW = 1800  # 30 min window for multi-scanner confirmation
 _funding_cache       : Dict[str, dict] = {}   # {sym: {"rate": float, "label": str, "ts": float}}
 FUNDING_TTL          = 300   # refresh funding rate every 5 min
 _signal_dedup        : Dict[str, float] = {}  # {sym: ts} — 60s dedup window (FAST_SCAN_S retrigger guard)
+_alerted_price       : Dict[str, float] = {}  # {sym: price} — frozen data guard (MFT type)
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -179,6 +182,7 @@ def _valid(sym):
     if not sym.endswith("USDT"): return False
     b = sym[:-4]
     if b in STABLECOINS: return False
+    if b in BLACKLIST: return False          # permanently skip delisted/dead coins
     if any(k in b for k in SKIP_KEYWORDS): return False
     if "(" in sym: return False
     # Filter MEXC tokenized stocks (TSLAON, APPLON, NVDAON — high price + ON suffix)
@@ -471,11 +475,11 @@ def _ts():
 # ══════════════════════════════════════════════════════
 
 def _calc_score(pos24, net, net_min, ob_spot, spike):
-    """Confidence score 0–10: quality of the signal"""
-    pos_pts   = max(0.0, 1.0 - pos24) * 2.0                    # 0-2 (lower pos = better)
-    net_pts   = min(4.0, (net / max(net_min, 1)) / 5.0 * 4.0)  # 0-4 (peaks at 5× min)
-    bids_pts  = max(0.0, (ob_spot - 0.45) / 0.35) * 2.0        # 0-2
-    spike_pts = min(2.0, spike / 10.0 * 2.0)                    # 0-2 (peaks at 10×)
+    """Confidence score 0–10: quality of the signal. All components clamped ≥ 0."""
+    pos_pts   = max(0.0, 1.0 - pos24) * 2.0                              # 0-2
+    net_pts   = max(0.0, min(4.0, (net / max(net_min, 1)) / 5.0 * 4.0)) # 0-4 (was unbounded negative — APR bug)
+    bids_pts  = max(0.0, (ob_spot - 0.45) / 0.35) * 2.0                 # 0-2
+    spike_pts = min(2.0, spike / 10.0 * 2.0)                             # 0-2
     return round(min(10.0, pos_pts + net_pts + bids_pts + spike_pts), 1)
 
 def build_signal(sym, price, change, buy_v, sell_v,
@@ -785,8 +789,15 @@ def _check(sym, ticker, interval):
     if sym[:-4].endswith("ON") and price > 20:
         _rej("tokenized_stock"); return
 
+    # Frozen ticker guard — 24h change exactly 0.0% = API cache / delisted coin (MFT pattern)
+    if change == 0.0 and vol_24h < 1_000_000:
+        _rej("frozen_ticker"); return
+
+    # Frozen price guard — same exact price as last signal = ghost/cached data
+    if sym in _alerted_price and _alerted_price[sym] == price:
+        _rej("frozen_price"); return
+
     # Skip already pumped — check BOTH ticker change AND actual 24h range
-    # (priceChangePercent uses open-price, not low — can miss 800% pumps like BLINKY)
     h24, l24 = ticker["high24"], ticker["low24"]
     range_pump = (h24 - l24) / l24 * 100 if l24 > 0 else 0
     if change > MAX_PUMP_24H or range_pump > 200.0:
@@ -814,9 +825,9 @@ def _check(sym, ticker, interval):
         # Scales naturally: $10M vol → $25K | $50M vol → $62.5K | $200M vol → $80K
         net_min = min(max(vol_24h * 0.0025, 5_000), 80_000)
     else:
-        # MEXC: small-cap incubator — $1K flow can explode a micro coin +50%
-        # Early accumulation matters more than raw dollar volume
-        net_min    = max(net_min * 0.20, 1_000)   # Radar: floor $1K
+        # MEXC: small-cap incubator — raised from $1K to $2K after MFT ghost signals
+        # $2K still catches NOM/MDT type micro-caps while blocking micro-manipulation
+        net_min    = max(net_min * 0.20, 2_000)   # Radar: floor $2K
         spike_min *= 0.90                          # Slightly easier spike (smaller MEXC baseline)
 
     # ── Late entry: MEXC always 0.95 (catches early breakouts) | Binance adaptive ──
@@ -977,13 +988,12 @@ def _check(sym, ticker, interval):
 
     # Momentum Bypass: smart money early entry — MEXC threshold 5x (more sensitive)
     # Binance threshold 8x (larger baseline noise, need stronger confirmation)
-    # Trap guard: pos24 < 0.85 ensures we are NOT buying at the absolute peak
+    # net > 0 required: APR bug — negative net flow must NEVER bypass net check
     _ratio_bypass   = 5.0 if exchange == "MEXC" else 8.0
-    momentum_bypass = (ratio >= _ratio_bypass and pos24 < 0.85)
+    momentum_bypass = (ratio >= _ratio_bypass and pos24 < 0.85 and net > 0)
 
-    # Volume Explosion: 10x+ spike = extraordinary event, bypass soft filters
-    # MDT/OXT type: volume explodes BEFORE the price move fully shows in ratio
-    volume_explosion = (spike >= 10.0 and pos24 < 0.75)
+    # Volume Explosion: 10x+ spike + positive net = extraordinary event
+    volume_explosion = (spike >= 10.0 and pos24 < 0.75 and net > 0)
 
     if is_moonshot:
         if ratio < 1.5: _rej("low_ratio"); return
@@ -1031,8 +1041,10 @@ def _check(sym, ticker, interval):
     scanner = "fast" if interval in ("1m", "5m") else "slow"
     _, badge = _register_confirm(sym, scanner)
 
-    # Confidence score
+    # Confidence score — must be ≥ 2.0 to send (catches APR-type: negative net slipped through)
     score = _calc_score(pos24, net, net_min, ob_spot, spike)
+    if score < 2.0:
+        _rej("low_score"); return
 
     # Fire
     msg = build_signal(sym, price, change, buy_v, sell_v,
@@ -1053,7 +1065,8 @@ def _check(sym, ticker, interval):
              sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
 
     # Save state AFTER confirmed delivery — no tracking without notification
-    _signal_dedup[sym] = now   # dedup: block same coin for 60s even if send fails next time
+    _signal_dedup[sym]  = now    # dedup: block same coin for 60s
+    _alerted_price[sym] = price  # frozen-price guard: skip if exact same price next time
     alerted[sym] = now
     tracking[sym] = {
         "entry":    price,
