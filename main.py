@@ -857,16 +857,16 @@ def _check(sym, ticker, interval):
     # ── Distance from 24h low: pre-klines guard (no API call) ────────────
     # ROLL pattern: distribution wicks caught by wick_distribution filter (post-klines)
     # far_from_low only blocks coins already deep into pump with NO more room
-    # MEXC micro-caps pump +100%+ legitimately (REPAI +100%, PGVERSE +93%)
-    #   → was: Micro=55% → blocked RAVE(57%) and REDO(66%) unfairly
-    # Binance large-caps consolidate at higher levels → most permissive
+    # far_from_low: balanced after live testing
+    # MEXC: Micro=75% catches RAVE(57%)/REDO(66%) without opening to mid-pump noise
+    #       Small/Mid tightened back — in bear market, coins at 55%+ from low already done
+    # Binance: slightly wider (breakouts extend higher)
     if ticker["low24"] > 0:
         _rise_pct = (price - ticker["low24"]) / ticker["low24"] * 100
         if exchange == "Binance":
             _dist_max = {"Micro": 70.0, "Small": 60.0, "Mid": 50.0, "Large": 45.0}.get(tier["name"], 50.0)
         else:
-            # MEXC: raised significantly — wick_distribution handles manipulation, not this filter
-            _dist_max = {"Micro": 80.0, "Small": 65.0, "Mid": 50.0, "Large": 35.0}.get(tier["name"], 50.0)
+            _dist_max = {"Micro": 75.0, "Small": 55.0, "Mid": 42.0, "Large": 28.0}.get(tier["name"], 42.0)
         if _rise_pct > _dist_max:
             _rej("far_from_low"); return
 
@@ -1065,9 +1065,13 @@ def _check(sym, ticker, interval):
     scanner = "fast" if interval in ("1m", "5m") else "slow"
     _, badge = _register_confirm(sym, scanner)
 
-    # Confidence score — must be ≥ 2.0 to send (catches APR-type: negative net slipped through)
+    # Confidence score
+    # MEXC: floor 4.0 — live results show bear market creates many weak 2-3 score signals
+    #   that go +1% then dump. NEOS(6.9) REPAI(10) PGVERSE(9) LKT(9) all ≥ 4.0 ✓
+    # Binance: floor 2.0 — more institutional signals have lower net but are still valid
     score = _calc_score(pos24, net, net_min, ob_spot, spike)
-    if score < 2.0:
+    _score_floor = 2.0 if exchange == "Binance" else 4.0
+    if score < _score_floor:
         _rej("low_score"); return
 
     # Fire
