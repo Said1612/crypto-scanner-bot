@@ -850,8 +850,8 @@ def _check(sym, ticker, interval):
     if vol_24h < tier["vol_min"]:
         _rej("low_vol"); return
 
-    # Market bias gate (no API call)
-    if not should_signal(tier["name"], market_bias):
+    # Market bias gate — Binance: allow Mid+Large in bear (FF/ILV/LPT proof)
+    if not should_signal(tier["name"], market_bias, exchange):
         _rej("bias_gate"); return
 
     # ── Distance from 24h low: pre-klines guard (no API call) ────────────
@@ -907,8 +907,13 @@ def _check(sym, ticker, interval):
     if exchange == "MEXC" and tier["name"] in ("Micro", "Small"):
         move_min = min(move_min, 0.3)
 
+    # Binance: cap move_min at 1.0% even in bear market
+    # Bear ctx move_min = 2.0% blocks LPT/WAL/NOM type gradual Binance breakouts
+    # Wolf Flow catches 26 Binance wins in bear market → 1% is enough for Binance
+    if exchange == "Binance":
+        move_min = min(move_min, 1.0)
+
     # Fast scan (1m klines): a 0.5% move in 1 minute = explosive beginning
-    # Wolf Flow FF entry was 15 min late because 5m kline was not yet complete
     if interval == "1m":
         move_min = min(move_min, 0.5)
 
@@ -979,8 +984,10 @@ def _check(sym, ticker, interval):
         _rej("high_pos"); return
 
     # Weak top filter: high in range + weak ratio + no momentum = false signal
-    # (ARTX: pos=73%, ratio=2.2x, move=0.16% | CFG: pos=65%, ratio=2.2x)
-    if pos24 > 0.62 and ratio_min > 0 and move < 1.5:
+    # Binance: lower threshold (1.0%) — move_min already 1.0% for Binance
+    # MEXC: 1.5% threshold (original)
+    _weak_move_thr = 1.0 if exchange == "Binance" else 1.5
+    if pos24 > 0.62 and ratio_min > 0 and move < _weak_move_thr:
         _rej("weak_top"); return
 
     # Late-entry guard
@@ -1031,7 +1038,11 @@ def _check(sym, ticker, interval):
     else:
         ob_fut = fetch_mexc_fut_ob(sym, levels=20)
     ob_score = ob_spot * 0.7 + ob_fut * 0.3
-    if ob_score < ctx["ob_min"] and not is_moonshot and not volume_explosion:
+    # Binance ob_min: 0.38 fixed — in bear market ctx["ob_min"] rises to 0.45-0.50
+    # but Binance market makers keep tighter spreads → 0.38 is still valid for breakouts
+    # (Wolf Flow catches FF/ILV/LPT in bear with weaker OB)
+    _ob_min_eff = 0.38 if exchange == "Binance" else ctx["ob_min"]
+    if ob_score < _ob_min_eff and not is_moonshot and not volume_explosion:
         _rej("ob_low"); return
     if ob_spot > 0.58:
         ob_label = "🟢 Buyers"
@@ -1193,18 +1204,23 @@ def get_market_ctx(bias: int) -> dict:
                 "move_min": 2.5,  "late_pct": 0.82}  # Strong Bear: very strict
 
 
-def should_signal(tier_name: str, bias: int) -> bool:
+def should_signal(tier_name: str, bias: int, exchange: str = "MEXC") -> bool:
     """
     Wolf Flow logic: only fire signals when market conditions allow.
-    Micro/Small caps can pump regardless of market → always allow.
-    Mid/Large caps need positive bias.
+
+    Binance: signals even in bear market (FF +134%, ILV +35%, 0G +36% ALL in bear market)
+      → news-driven pumps happen regardless of macro bias on Binance large-caps
+    MEXC: stricter bias gate (thin liquidity = more false signals in bear)
     """
+    if exchange == "Binance":
+        return bias > -60   # Binance: allow all tiers unless extreme bear
+    # MEXC
     if tier_name in ("Micro", "Small"):
         return bias > -70   # block only in extreme crash
     if tier_name == "Mid":
         return bias > -60
-    # Large cap
-    return bias > -30
+    # Large MEXC
+    return bias > -40
 
 
 def _register_confirm(sym, scanner_name):
