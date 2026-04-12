@@ -77,6 +77,7 @@ last_fast     = 0.0
 last_slow     = 0.0
 last_bias_log = 0.0
 last_report   = 0.0   # last daily report sent (unix ts)
+last_report_date = ""  # "YYYY-MM-DD" — ensures exactly one report per calendar day
 signal_count  = 0
 market_bias   = 0
 
@@ -482,7 +483,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
                  high24=0.0, low24=0.0, badge="🔔1",
                  funding_label="Spot", ob_label="⚪ Balanced", ob_pct=50,
                  score=0.0, moonshot=False, momentum=False, vol_explosion=False,
-                 interval="1h"):
+                 interval="1h", is_flash=False):
     global signal_count
     signal_count += 1
 
@@ -529,11 +530,13 @@ def build_signal(sym, price, change, buy_v, sell_v,
     else:
         score_label = f"🔵 Score: `{score}/10`"
 
-    _tf = "1m" if interval == "1m" else "1h"
+    _tf        = "1m" if interval == "1m" else "1h"
+    _flash_tag = "\n⚡ *FLASH PUMP* — Act in seconds or skip\n" if is_flash else ""
 
     return (
         f"{'━' * 20}\n"
         f"💀 *MAFIO SNIPER* 📡\n"
+        f"{_flash_tag}"
         f"\n"
         f"🆕 *#{base}* 💀 · Signal #{signal_count} {badge}\n"
         f"💰 Price: `${_fp(price)}`\n"
@@ -579,16 +582,19 @@ def check_milestones(all_t):
             _fire_ms(sym, pending[-1], gain, t["price"], info["entry"],
                      int(now - info["t0"]), info["exchange"])
         # ── Peak Reversal Alert ───────────────────────────────────────────
-        # If peak gain was ≥8% but price dropped 7%+ from that peak → EXIT warning
-        # CATI pattern: explodes +19% then falls back in minutes
+        # Flash pump (1m spike ≥8x): tighter 4% threshold — CATI/ALCX reverse in seconds
+        # Normal signals: 5% threshold (was 7% — tightened per live results ENJ/USELESS)
         peak = info.get("max", 0.0)
-        if peak >= 8.0 and not info.get("rev_alerted"):
+        _rev_min_peak = 6.0 if info.get("is_flash") else 8.0   # trigger sooner for flash
+        _rev_drop     = 4.0 if info.get("is_flash") else 5.0   # 4% flash | 5% normal
+        if peak >= _rev_min_peak and not info.get("rev_alerted"):
             peak_price   = info["entry"] * (1 + peak / 100)
             drop_from_pk = (peak_price - t["price"]) / peak_price * 100
-            if drop_from_pk >= 7.0:
+            if drop_from_pk >= _rev_drop:
                 info["rev_alerted"] = True
                 _fire_reversal(sym, gain, peak, t["price"], info["entry"],
-                               int(now - info["t0"]), info["exchange"])
+                               int(now - info["t0"]), info["exchange"],
+                               is_flash=info.get("is_flash", False))
     for s in expired:
         info = tracking.pop(s, None)
         if info:
@@ -729,29 +735,30 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
              sym, ms, gain, _tstr(elapsed), exchange)
 
 
-def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange):
+def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flash=False):
     """
-    Alert fired when price drops ≥7% from its tracked peak — flash pumps like CATI.
-    Warns trader to consider exiting before further losses.
+    Alert fired when price drops from peak:
+      Flash pump (is_flash=True): 4% drop from ≥6% peak  — CATI/ALCX type
+      Normal signal:              5% drop from ≥8% peak  — ENJ/USELESS type
     Only fires once per signal (rev_alerted flag).
     """
     base    = sym[:-4]
     ex_icon = "🟡" if exchange == "Binance" else "🟠"
-    drop_from_entry = gain   # current gain (could be negative now)
+    tag     = "⚡ Flash pump" if is_flash else "Reversal"
     send(
         f"⚠️ *REVERSAL WARNING* ⚠️\n"
-        f"*#{base}USDT* — Flash pump reversing\n"
+        f"*#{base}USDT* — {tag} detected\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"🏔 Peak gain:   +{peak:.1f}%\n"
-        f"📉 Now:         {drop_from_entry:+.2f}% from entry\n"
+        f"📉 Now:         {gain:+.2f}% from entry\n"
         f"💰 Price now:   ${_fp(now_price)}\n"
         f"🏁 Entry:       ${_fp(entry)}\n"
         f"⏱ Time in:      {_tstr(elapsed)}\n"
-        f"💡 Consider exiting — price fell 7%+ from peak\n"
+        f"💡 Consider exiting — price fell {'4' if is_flash else '5'}%+ from peak\n"
         f"{ex_icon} {exchange}"
     )
-    log.info("REVERSAL %-12s peak=+%.1f%% now=%+.2f%% in %s [%s]",
-             sym, peak, gain, _tstr(elapsed), exchange)
+    log.info("REVERSAL %-12s peak=+%.1f%% now=%+.2f%% flash=%s in %s [%s]",
+             sym, peak, gain, is_flash, _tstr(elapsed), exchange)
 
 
 # ══════════════════════════════════════════════════════
@@ -1016,6 +1023,10 @@ def _check(sym, ticker, interval):
 
     ema_bull = True
 
+    # Flash pump detection: 1m candle with spike≥8x AND move≥3% = explosive 1-minute burst
+    # CATI/ALCX pattern — reverses very fast, needs tighter exit threshold (4% not 5%)
+    is_flash = (interval == "1m" and spike >= 8.0 and move >= 3.0)
+
     # Multi-scanner confirmation badge
     scanner = "fast" if interval in ("1m", "5m") else "slow"
     _, badge = _register_confirm(sym, scanner)
@@ -1032,7 +1043,8 @@ def _check(sym, ticker, interval):
                        score=score, moonshot=is_moonshot,
                        momentum=momentum_bypass,
                        vol_explosion=volume_explosion,
-                       interval=interval)
+                       interval=interval,
+                       is_flash=is_flash)
     if not send(msg):
         log.error("SIGNAL SEND FAILED for %s — not tracking to avoid ghost signals", sym)
         return
@@ -1049,6 +1061,7 @@ def _check(sym, ticker, interval):
         "hit":      set(),
         "max":      0.0,
         "exchange": exchange,
+        "is_flash": is_flash,
     }
     save_state()
 
@@ -1261,7 +1274,7 @@ def slow_scan(all_t):
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow
+    global last_fast, last_slow, last_report, last_report_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     load_state()
@@ -1315,10 +1328,15 @@ def main():
 
             check_milestones(all_t)
 
-            # ── Daily Report at REPORT_HOUR UTC (default 12:00) ──────────
-            _utc = datetime.now(timezone.utc)
-            if _utc.hour == REPORT_HOUR and _utc.minute == 0 and now - last_report > 3600:
-                last_report = now
+            # ── Daily Report — fires within 5-min window, once per calendar day ──
+            # Using date-based guard instead of timestamp so a restart never causes
+            # double-send or miss. Morocco = UTC+1 → REPORT_HOUR=23 → 00:00 local.
+            global last_report, last_report_date
+            _utc      = datetime.now(timezone.utc)
+            _date_str = _utc.strftime("%Y-%m-%d")
+            if _utc.hour == REPORT_HOUR and _utc.minute < 5 and _date_str != last_report_date:
+                last_report_date = _date_str
+                last_report      = now
                 send_daily_report()
 
             fast_scan(all_t)
