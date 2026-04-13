@@ -613,11 +613,12 @@ def check_milestones(all_t):
             _fire_ms(sym, pending[-1], gain, t["price"], info["entry"],
                      int(now - info["t0"]), info["exchange"])
         # ── Peak Reversal Alert ───────────────────────────────────────────
-        # Flash pump (1m spike ≥8x): tighter 4% threshold — CATI/ALCX reverse in seconds
-        # Normal signals: 5% threshold (was 7% — tightened per live results ENJ/USELESS)
+        # 3% unified drop threshold (was 4% flash / 5% normal — tightened per v15.3 results)
+        # EVAA +18.6% peak: fires at +15.6% | LIGHT +29.36%: fires at +26.36%
+        # Catches reversal sooner → more profit locked before dump
         peak = info.get("max", 0.0)
         _rev_min_peak = 6.0 if info.get("is_flash") else 8.0   # trigger sooner for flash
-        _rev_drop     = 4.0 if info.get("is_flash") else 5.0   # 4% flash | 5% normal
+        _rev_drop     = 3.0   # 3% from peak — unified (was 4% flash / 5% normal)
         if peak >= _rev_min_peak and not info.get("rev_alerted"):
             peak_price   = info["entry"] * (1 + peak / 100)
             drop_from_pk = (peak_price - t["price"]) / peak_price * 100
@@ -768,9 +769,9 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
 
 def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flash=False):
     """
-    Alert fired when price drops from peak:
-      Flash pump (is_flash=True): 4% drop from ≥6% peak  — CATI/ALCX type
-      Normal signal:              5% drop from ≥8% peak  — ENJ/USELESS type
+    Alert fired when price drops 3% from peak (v15.3: unified from 4%/5%):
+      Flash pump (is_flash=True): 3% drop from ≥6% peak  — CATI/ALCX type
+      Normal signal:              3% drop from ≥8% peak  — EVAA/LIGHT type
     Only fires once per signal (rev_alerted flag).
     """
     base    = sym[:-4]
@@ -1105,6 +1106,19 @@ def _check(sym, ticker, interval):
     #   that go +1% then dump. NEOS(6.9) REPAI(10) PGVERSE(9) LKT(9) all ≥ 4.0 ✓
     # Binance: floor 2.0 — more institutional signals have lower net but are still valid
     score = _calc_score(pos24, net, net_min, ob_spot, spike)
+
+    # C. Alpha/Futures Priority bonus: RAVE-type (futures-only + positive net flow)
+    # Futures-only coins lack spot OB history → compensate with +1.5 when flow is real
+    if ticker.get("futures_only") and net > 0:
+        score = min(10.0, round(score + 1.5, 1))
+        log.debug("FUTURES_BONUS %s score→%.1f (net=%s)", sym, score, _fv(net))
+
+    # A. Trend Integrity: medium score REQUIRES strong OB support
+    # MITO pattern: score=4.8 + OB=55% → single-candle pump then dump to entry
+    # Exception: moonshot/momentum/vol_explosion already cleared harder ratio+net checks
+    if score < 6.0 and ob_spot < 0.65 and not is_moonshot and not momentum_bypass and not volume_explosion:
+        _rej("weak_ob_score"); return
+
     _score_floor = 2.0 if exchange == "Binance" else 4.0
     if score < _score_floor:
         _rej("low_score"); return
