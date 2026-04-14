@@ -54,7 +54,8 @@ MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
                125, 150, 175, 200, 250, 300, 400, 500]
 TRACK_HOURS = 24
 
-STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM"}
+STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM",
+                  "XUSD","RLUSD","BFUSD","U"}   # v15.3: added XUSD/RLUSD/BFUSD/U (fake moonshots via stablecoin volume)
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
 # Coins to skip permanently: delisted, suspended, or confirmed manipulation-prone
 BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA"}
@@ -641,7 +642,11 @@ def check_milestones(all_t):
             })
             save_state()   # persist immediately so restart won't lose it
 
-def send_daily_report():
+def send_daily_report(reset=True):
+    """Sends the daily performance report.
+    reset=True  → automatic midnight report (clears data for next day)
+    reset=False → on-demand /report command (keeps data intact)
+    """
     global daily_results, daily_diag
     now  = datetime.now(timezone.utc)
     date = now.strftime("%d %b %Y")
@@ -708,10 +713,15 @@ def send_daily_report():
         f"",
     ]
 
-    if best:
-        b = best["sym"][:-4] if best["sym"].endswith("USDT") else best["sym"]
-        lines.append(f"🚀 Best:  *#{b}*  +{best['max']:.2f}%"
-                     f"  ({best.get('exchange','?')})")
+    # Top 3 trades by peak gain
+    top3 = sorted(completed, key=lambda x: -x["max"])[:3]
+    if top3:
+        lines.append(f"🏆 Top 3 صفقات:")
+        for i, e in enumerate(top3, 1):
+            _s = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
+            _ex = "🟠" if e.get("exchange") == "MEXC" else "🟡"
+            lines.append(f"  {i}. *#{_s}*  +{e['max']:.2f}%  {_ex}  ⏱{_tstr(e['elapsed'])}")
+
     if worst and worst is not best:
         w = worst["sym"][:-4] if worst["sym"].endswith("USDT") else worst["sym"]
         lines.append(f"💀 Worst: *#{w}*  +{worst['max']:.2f}%"
@@ -723,15 +733,64 @@ def send_daily_report():
         f"  Top: {filter_str}",
         f"━━━━━━━━━━━━━━━━━━━━",
     ]
+    if not reset:
+        lines.append(f"_📌 /report on-demand — data not reset_")
 
     send("\n".join(lines))
     log.info("Daily report: signals=%d wins=%d win_rate=%.1f%% filtered=%d",
              total, success, win_rate, total_filtered)
 
-    # Reset for next day
-    daily_results = []
-    daily_diag.clear()
-    save_state()
+    if reset:
+        # Reset for next day (midnight auto-report only)
+        daily_results = []
+        daily_diag.clear()
+        save_state()
+
+
+_last_tg_update = 0   # Telegram getUpdates offset
+
+def poll_telegram():
+    """
+    Poll Telegram for incoming commands (/report).
+    Non-blocking: timeout=0, runs every fast_scan cycle (~5s).
+    Only accepts commands from CHAT_ID or GROUP_ID.
+    """
+    global _last_tg_update
+    if not TELEGRAM_TOKEN:
+        return
+    try:
+        data = S.get(f"{_TG}/getUpdates",
+                     params={"timeout": 0, "offset": _last_tg_update + 1,
+                             "allowed_updates": ["message"]},
+                     timeout=4).json()
+        if not data.get("ok"):
+            return
+        for upd in data.get("result", []):
+            _last_tg_update = upd["update_id"]
+            msg  = upd.get("message", {})
+            text = msg.get("text", "").strip().lower()
+            cid  = str(msg.get("chat", {}).get("id", ""))
+            if cid not in (str(CHAT_ID), str(GROUP_ID)):
+                continue
+            if text in ("/report", "/report@mafiosniper_bot"):
+                log.info("Manual /report requested by chat %s", cid)
+                send_daily_report(reset=False)
+    except Exception as e:
+        log.debug("poll_telegram: %s", e)
+
+
+def register_commands():
+    """Register bot commands in Telegram menu."""
+    if not TELEGRAM_TOKEN:
+        return
+    try:
+        S.post(f"{_TG}/setMyCommands",
+               json={"commands": [{"command": "report",
+                                   "description": "📊 عرض تقرير الأداء الآن"}]},
+               timeout=5)
+        log.info("Telegram /report command registered")
+    except Exception as e:
+        log.debug("register_commands: %s", e)
 
 
 def _tstr(e):
@@ -1113,10 +1172,31 @@ def _check(sym, ticker, interval):
         score = min(10.0, round(score + 1.5, 1))
         log.debug("FUTURES_BONUS %s score→%.1f (net=%s)", sym, score, _fv(net))
 
+    # Score bonus 1 — Volume Weighting (spike ≥ 30x):
+    # GIGGLE/IN pattern: extreme volume = real demand even if OB looks thin
+    # 30x spike overrides the bids_pts penalty component (worth up to +1.0)
+    if spike >= 30.0 and net > 0:
+        _vol_bonus = min(1.0, (spike - 30.0) / 20.0 * 1.0)   # 0.0 at 30x → 1.0 at 50x
+        score = min(10.0, round(score + _vol_bonus, 1))
+        log.debug("VOL_WEIGHT %s spike=%.1fx score→%.1f", sym, spike, score)
+
+    # Score bonus 2 — Position Flexibility:
+    # Strong net dominance (net > 70% of total flow) = buyers in full control
+    # Reduces high-position penalty → IN(+32%) / GIGGLE(+31%) got punished for pos
+    _total_flow = buy_v + sell_v
+    if _total_flow > 0:
+        _net_dom = net / _total_flow   # 0.0 (balanced) → 1.0 (all buyers)
+        if _net_dom > 0.70 and pos24 > 0.50 and net > 0:
+            _pos_bonus = min(1.0, (_net_dom - 0.70) / 0.30)   # 0→+1.0 as dom 70%→100%
+            score = min(10.0, round(score + _pos_bonus, 1))
+            log.debug("POS_FLEX %s net_dom=%.0f%% pos=%.0f%% score→%.1f",
+                      sym, _net_dom * 100, pos24 * 100, score)
+
     # A. Trend Integrity: medium score REQUIRES strong OB support
     # MITO pattern: score=4.8 + OB=55% → single-candle pump then dump to entry
-    # Exception: moonshot/momentum/vol_explosion already cleared harder ratio+net checks
-    if score < 6.0 and ob_spot < 0.65 and not is_moonshot and not momentum_bypass and not volume_explosion:
+    # Exception: moonshot/momentum/vol_explosion/extreme-spike bypass
+    _extreme_vol = spike >= 30.0 and net > 0   # real demand confirmed by volume alone
+    if score < 6.0 and ob_spot < 0.65 and not is_moonshot and not momentum_bypass and not volume_explosion and not _extreme_vol:
         _rej("weak_ob_score"); return
 
     _score_floor = 2.0 if exchange == "Binance" else 4.0
@@ -1399,6 +1479,7 @@ def main():
     global last_fast, last_slow, last_report, last_report_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
+    register_commands()   # register /report in Telegram menu
     load_state()
 
     send(
@@ -1467,6 +1548,7 @@ def main():
                 last_report      = now
                 send_daily_report()
 
+            poll_telegram()   # check for /report and other commands
             fast_scan(all_t)
 
             global last_mid
