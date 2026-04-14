@@ -467,22 +467,75 @@ def clear_bot_commands():
     except Exception as e:
         log.debug("clear_bot_commands: %s", e)
 
-def send(text):
+def send_ex(text, reply_markup=None):
+    """
+    Send to all configured chats.
+    Returns (ok: bool, first_msg_id: int).
+    reply_markup: Telegram inline_keyboard dict (optional).
+    """
     if not TELEGRAM_TOKEN:
-        print(text); return True
+        print(text); return True, 0
     ok = False
+    first_msg_id = 0
     for cid in filter(None, [CHAT_ID, GROUP_ID]):
         try:
-            r = S.post(f"{_TG}/sendMessage",
-                       json={"chat_id": cid, "text": text, "parse_mode": "Markdown"},
-                       timeout=10)
+            payload = {"chat_id": cid, "text": text, "parse_mode": "Markdown"}
+            if reply_markup:
+                payload["reply_markup"] = reply_markup
+            r = S.post(f"{_TG}/sendMessage", json=payload, timeout=10)
             if r.status_code == 200:
                 ok = True
+                if not first_msg_id:
+                    first_msg_id = r.json().get("result", {}).get("message_id", 0)
             else:
-                log.error("TG send failed cid=%s status=%s", cid, r.status_code)
+                log.error("TG send failed cid=%s status=%s body=%s",
+                          cid, r.status_code, r.text[:200])
         except Exception as e:
             log.error("TG: %s", e)
+    return ok, first_msg_id
+
+def send(text, reply_markup=None):
+    """Convenience wrapper — returns bool only (backward compatible)."""
+    ok, _ = send_ex(text, reply_markup)
     return ok
+
+def _sig_link(msg_id):
+    """
+    Build t.me deep link for a message in the configured group/channel.
+    Private groups: ID = -100XXXXXXXXXX → t.me/c/XXXXXXXXXX/msg_id
+    """
+    if not msg_id:
+        return None
+    cid = str(GROUP_ID or CHAT_ID).strip()
+    if not cid:
+        return None
+    if cid.startswith("-100"):
+        return f"https://t.me/c/{cid[4:]}/{msg_id}"
+    if cid.startswith("-"):
+        return f"https://t.me/c/{cid[1:]}/{msg_id}"
+    return None   # private user chats have no public link
+
+def _trade_keyboard(sym, exchange, sig_msg_id=None):
+    """
+    Build Telegram inline_keyboard for a signal/milestone.
+    Row 1: trade link (Binance or MEXC)
+    Row 2: original signal link (if msg_id available)
+    """
+    base = sym[:-4]  # remove USDT suffix
+    if exchange == "Binance":
+        trade_url = f"https://www.binance.com/en/trade/{base}_USDT"
+        trade_btn = {"text": "📊 Trade on Binance", "url": trade_url}
+    else:
+        trade_url = f"https://www.mexc.com/exchange/{base}_USDT"
+        trade_btn = {"text": "📊 Trade on MEXC", "url": trade_url}
+
+    rows = [[trade_btn]]
+
+    orig_link = _sig_link(sig_msg_id)
+    if orig_link:
+        rows.append([{"text": "📌 Original Signal", "url": orig_link}])
+
+    return {"inline_keyboard": rows}
 
 def _fv(v):
     if v >= 1e6:  return f"{v/1e6:.1f}M$"
@@ -736,7 +789,11 @@ def send_daily_report(reset=True):
     if not reset:
         lines.append(f"_📌 /report on-demand — data not reset_")
 
-    send("\n".join(lines))
+    report_text = "\n".join(lines)
+    ok = send(report_text)
+    if not ok:
+        log.error("Daily report FAILED to send")
+        raise RuntimeError("send() returned False — Telegram delivery failed")
     log.info("Daily report: signals=%d wins=%d win_rate=%.1f%% filtered=%d",
              total, success, win_rate, total_filtered)
 
@@ -783,9 +840,13 @@ def poll_telegram():
             # Accept /report with any bot suffix (e.g. /report@mybot)
             if text.lower().split("@")[0] == "/report":
                 log.info("Manual /report from chat %s", cid)
-                send_daily_report(reset=False)
+                try:
+                    send_daily_report(reset=False)
+                except Exception as report_err:
+                    log.error("/report failed: %s", report_err, exc_info=True)
+                    send(f"❌ *تعذّر إنشاء التقرير*\n`{report_err}`")
     except Exception as e:
-        log.debug("poll_telegram: %s", e)
+        log.warning("poll_telegram: %s", e)
 
 
 def register_commands():
@@ -825,13 +886,16 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
     elif ms >= 10: icon, title = "🔥", f"*{base}USDT*  +{ms}% milestone reached"
     else:          icon, title = "📈", f"*{base}USDT*  +{ms}% milestone reached"
 
-    send(
+    sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
+    keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
+    send_ex(
         f"{icon} {title}\n"
         f"📊 Max gain:   +{gain:.2f}%\n"
         f"💰 Price now:  ${_fp(now_price)}\n"
         f"🏁 Entry:      ${_fp(entry)}\n"
         f"⏱ Achieved in: {_tstr(elapsed)}\n"
-        f"{ex_icon} {exchange}"
+        f"{ex_icon} {exchange}",
+        keyboard
     )
     log.info("MS %-14s +%d%% max=+%.2f%% in %s [%s]",
              sym, ms, gain, _tstr(elapsed), exchange)
@@ -847,7 +911,9 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
     base    = sym[:-4]
     ex_icon = "🟡" if exchange == "Binance" else "🟠"
     tag     = "⚡ Flash pump" if is_flash else "Reversal"
-    send(
+    sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
+    keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
+    send_ex(
         f"⚠️ *REVERSAL WARNING* ⚠️\n"
         f"*#{base}USDT* — {tag} detected\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -856,8 +922,9 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
         f"💰 Price now:   ${_fp(now_price)}\n"
         f"🏁 Entry:       ${_fp(entry)}\n"
         f"⏱ Time in:      {_tstr(elapsed)}\n"
-        f"💡 Consider exiting — price fell {'4' if is_flash else '5'}%+ from peak\n"
-        f"{ex_icon} {exchange}"
+        f"💡 Consider exiting — price fell 3%+ from peak\n"
+        f"{ex_icon} {exchange}",
+        keyboard
     )
     log.info("REVERSAL %-12s peak=+%.1f%% now=%+.2f%% flash=%s in %s [%s]",
              sym, peak, gain, is_flash, _tstr(elapsed), exchange)
@@ -1225,24 +1292,27 @@ def _check(sym, ticker, interval):
                        vol_explosion=volume_explosion,
                        interval=interval,
                        is_flash=is_flash)
-    if not send(msg):
+    keyboard = _trade_keyboard(sym, exchange)   # signal has no orig link yet
+    ok, sig_msg_id = send_ex(msg, keyboard)
+    if not ok:
         log.error("SIGNAL SEND FAILED for %s — not tracking to avoid ghost signals", sym)
         return
     _rej("PASS")
-    log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s]",
-             sym, tier["name"], spike, _fv(net), ratio, exchange, interval)
+    log.info("SIGNAL %-14s tier=%-5s spike=%.1fx net=%s ratio=%.1fx [%s %s] msg_id=%d",
+             sym, tier["name"], spike, _fv(net), ratio, exchange, interval, sig_msg_id)
 
     # Save state AFTER confirmed delivery — no tracking without notification
     _signal_dedup[sym]  = now    # dedup: block same coin for 60s
     _alerted_price[sym] = price  # frozen-price guard: skip if exact same price next time
     alerted[sym] = now
     tracking[sym] = {
-        "entry":    price,
-        "t0":       now,
-        "hit":      set(),
-        "max":      0.0,
-        "exchange": exchange,
-        "is_flash": is_flash,
+        "entry":      price,
+        "t0":         now,
+        "hit":        set(),
+        "max":        0.0,
+        "exchange":   exchange,
+        "is_flash":   is_flash,
+        "sig_msg_id": sig_msg_id,   # for "Original Signal" button in milestones
     }
     save_state()
 
