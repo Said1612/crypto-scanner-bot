@@ -472,6 +472,7 @@ def send_ex(text, reply_markup=None):
     Send to all configured chats.
     Returns (ok: bool, first_msg_id: int).
     reply_markup: Telegram inline_keyboard dict (optional).
+    On Markdown 400 error: auto-retries as plain text (no parse_mode).
     """
     if not TELEGRAM_TOKEN:
         print(text); return True, 0
@@ -483,6 +484,12 @@ def send_ex(text, reply_markup=None):
             if reply_markup:
                 payload["reply_markup"] = reply_markup
             r = S.post(f"{_TG}/sendMessage", json=payload, timeout=10)
+            # 400 = usually bad Markdown (unescaped _ * ` [ chars)
+            # Fallback: retry as plain text so the message is never lost
+            if r.status_code == 400:
+                log.warning("TG Markdown failed cid=%s — retrying as plain text", cid)
+                payload.pop("parse_mode", None)
+                r = S.post(f"{_TG}/sendMessage", json=payload, timeout=10)
             if r.status_code == 200:
                 ok = True
                 if not first_msg_id:
@@ -745,7 +752,8 @@ def send_daily_report(reset=True):
     # Filter stats for the day
     total_filtered = sum(daily_diag.values())
     top_filters = sorted(daily_diag.items(), key=lambda x: -x[1])[:5]
-    filter_str = "  ".join(f"{k}={v}" for k, v in top_filters) if top_filters else "none"
+    # Replace _ with - in filter names: late_entry → late-entry (avoids Markdown italic error)
+    filter_str = "  ".join(f"{k.replace('_','-')}={v}" for k, v in top_filters) if top_filters else "none"
 
     lines = [
         f"📊 *MAFIO Daily Report*",
@@ -787,10 +795,17 @@ def send_daily_report(reset=True):
         f"━━━━━━━━━━━━━━━━━━━━",
     ]
     if not reset:
-        lines.append(f"_📌 /report on-demand — data not reset_")
+        lines.append(f"📌 /report on-demand (data not reset)")
 
     report_text = "\n".join(lines)
-    ok = send(report_text)
+
+    # Split into ≤4000-char chunks (Telegram limit = 4096)
+    _CHUNK = 4000
+    chunks = [report_text[i:i+_CHUNK] for i in range(0, len(report_text), _CHUNK)]
+    ok = False
+    for chunk in chunks:
+        if send(chunk):
+            ok = True
     if not ok:
         log.error("Daily report FAILED to send")
         raise RuntimeError("send() returned False — Telegram delivery failed")
