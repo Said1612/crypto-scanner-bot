@@ -753,44 +753,55 @@ def poll_telegram():
     """
     Poll Telegram for incoming commands (/report).
     Non-blocking: timeout=0, runs every fast_scan cycle (~5s).
-    Only accepts commands from CHAT_ID or GROUP_ID.
+    Accepts /report from CHAT_ID or GROUP_ID only.
     """
     global _last_tg_update
     if not TELEGRAM_TOKEN:
         return
     try:
-        data = S.get(f"{_TG}/getUpdates",
+        resp = S.get(f"{_TG}/getUpdates",
                      params={"timeout": 0, "offset": _last_tg_update + 1,
                              "allowed_updates": ["message"]},
-                     timeout=4).json()
+                     timeout=5)
+        data = resp.json()
         if not data.get("ok"):
+            # Webhook conflict: clear webhook and retry next cycle
+            if data.get("error_code") == 409:
+                S.post(f"{_TG}/deleteWebhook", timeout=5)
+                log.warning("Webhook conflict detected — webhook cleared, retrying next cycle")
             return
         for upd in data.get("result", []):
             _last_tg_update = upd["update_id"]
             msg  = upd.get("message", {})
-            text = msg.get("text", "").strip().lower()
+            text = (msg.get("text") or "").strip()
             cid  = str(msg.get("chat", {}).get("id", ""))
-            if cid not in (str(CHAT_ID), str(GROUP_ID)):
+            # Accept from any authorized chat (strip whitespace from env vars)
+            _allowed = {str(CHAT_ID).strip(), str(GROUP_ID).strip()} - {""}
+            if _allowed and cid not in _allowed:
+                log.debug("poll_telegram: ignored cid=%s (not authorized)", cid)
                 continue
-            if text in ("/report", "/report@mafiosniper_bot"):
-                log.info("Manual /report requested by chat %s", cid)
+            # Accept /report with any bot suffix (e.g. /report@mybot)
+            if text.lower().split("@")[0] == "/report":
+                log.info("Manual /report from chat %s", cid)
                 send_daily_report(reset=False)
     except Exception as e:
         log.debug("poll_telegram: %s", e)
 
 
 def register_commands():
-    """Register bot commands in Telegram menu."""
+    """Clear webhook + register /report in Telegram menu."""
     if not TELEGRAM_TOKEN:
         return
     try:
+        # MUST delete webhook before getUpdates polling works
+        S.post(f"{_TG}/deleteWebhook", json={"drop_pending_updates": False}, timeout=5)
         S.post(f"{_TG}/setMyCommands",
                json={"commands": [{"command": "report",
                                    "description": "📊 عرض تقرير الأداء الآن"}]},
                timeout=5)
-        log.info("Telegram /report command registered")
+        log.info("Webhook cleared. /report command registered.")
     except Exception as e:
-        log.debug("register_commands: %s", e)
+        log.warning("register_commands: %s", e)
 
 
 def _tstr(e):
