@@ -80,8 +80,9 @@ last_fast     = 0.0
 last_mid      = 0.0
 last_slow     = 0.0
 last_bias_log = 0.0
-last_report   = 0.0   # last daily report sent (unix ts)
-last_report_date = ""  # "YYYY-MM-DD" — ensures exactly one report per calendar day
+last_report        = 0.0   # last daily report sent (unix ts)
+last_report_date   = ""    # "YYYY-MM-DD" — ensures exactly one report per calendar day
+_last_report_time  = 0.0   # cooldown: prevents duplicate /report within 120s
 signal_count  = 0
 market_bias   = 0
 
@@ -827,10 +828,10 @@ _last_tg_update = 0   # Telegram getUpdates offset
 def poll_telegram():
     """
     Poll Telegram for incoming commands (/report).
-    Non-blocking: timeout=0, runs every fast_scan cycle (~5s).
+    Non-blocking: timeout=0, called every ~1 second from idle loop.
     Accepts /report from CHAT_ID or GROUP_ID only.
     """
-    global _last_tg_update
+    global _last_tg_update, _last_report_time
     if not TELEGRAM_TOKEN:
         return
     try:
@@ -857,7 +858,16 @@ def poll_telegram():
                 continue
             # Accept /report with any bot suffix (e.g. /report@mybot)
             if text.lower().split("@")[0] == "/report":
+                now_ts = time.time()
+                # Cooldown: ignore duplicate /report within 120 seconds
+                if now_ts - _last_report_time < 120:
+                    log.debug("/report ignored — cooldown active (%.0fs left)",
+                              120 - (now_ts - _last_report_time))
+                    continue
+                _last_report_time = now_ts
                 log.info("Manual /report from chat %s", cid)
+                # Immediate acknowledgment so user knows it's working
+                send("⏳ جاري إنشاء التقرير...")
                 try:
                     send_daily_report(reset=False)
                 except Exception as report_err:
@@ -1610,6 +1620,7 @@ def main():
         try:
             now = time.time()
             if now - last_fast < FAST_SCAN_S:
+                poll_telegram()   # responsive even while scans are running
                 time.sleep(1); continue
             last_fast = now
 
@@ -1650,12 +1661,13 @@ def main():
             # ── Daily Report — fires within 5-min window, once per calendar day ──
             # Using date-based guard instead of timestamp so a restart never causes
             # double-send or miss. Morocco = UTC+1 → REPORT_HOUR=23 → 00:00 local.
-            global last_report, last_report_date
+            global last_report, last_report_date, _last_report_time
             _utc      = datetime.now(timezone.utc)
             _date_str = _utc.strftime("%Y-%m-%d")
             if _utc.hour == REPORT_HOUR and _utc.minute < 5 and _date_str != last_report_date:
-                last_report_date = _date_str
-                last_report      = now
+                last_report_date  = _date_str
+                last_report       = now
+                _last_report_time = now   # block /report cooldown after auto-report
                 send_daily_report()
 
             poll_telegram()   # check for /report and other commands
