@@ -6,7 +6,7 @@ Detects liquidity entry by tier: Micro / Small / Mid / Large cap
 Based on analysis of real Wolf Flow trades (Mar-Apr 2026)
 """
 
-import os, time, json, logging
+import os, time, json, logging, base64
 from datetime import datetime, timezone
 from typing import Dict, List, Tuple, Optional
 import requests
@@ -524,16 +524,25 @@ def _sig_link(msg_id):
 
 def _trade_keyboard(sym, exchange, sig_msg_id=None):
     """
-    Build Telegram inline_keyboard for a signal/milestone.
-    Row 1: trade link (Binance or MEXC)
-    Row 2: original signal link (if msg_id available)
+    Build Telegram inline_keyboard with app deep links.
+
+    Binance: https URL with ?_dp= (base64 bnc:// deep link)
+      → opens Binance app directly on mobile; falls back to web if app not installed
+    MEXC: mexcapp:// scheme — opens MEXC app directly on mobile
+
+    Symbol is always uppercase (BTC not btc).
     """
-    base = sym[:-4]  # remove USDT suffix
+    base = sym[:-4].upper()   # BTCUSDT → BTC (always uppercase)
+
     if exchange == "Binance":
-        trade_url = f"https://www.binance.com/en/trade/{base}_USDT"
+        # Encode bnc:// deep link as base64 for the ?_dp= parameter
+        _bnc_deep = f"bnc://app.binance.com/en/trade/{base}_USDT"
+        _dp       = base64.b64encode(_bnc_deep.encode()).decode()
+        trade_url = f"https://www.binance.com/en/trade/{base}_USDT?_dp={_dp}"
         trade_btn = {"text": "📊 Trade on Binance", "url": trade_url}
     else:
-        trade_url = f"https://www.mexc.com/exchange/{base}_USDT"
+        # mexcapp:// opens MEXC app directly on mobile
+        trade_url = f"mexcapp://www.mexc.com/exchange/{base}_USDT"
         trade_btn = {"text": "📊 Trade on MEXC", "url": trade_url}
 
     rows = [[trade_btn]]
