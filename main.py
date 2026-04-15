@@ -526,22 +526,18 @@ def _trade_keyboard(sym, exchange, sig_msg_id=None):
     """
     Build Telegram inline_keyboard with app deep links.
 
-    Binance: https URL with ?_dp= (base64 bnc:// deep link)
-      → opens Binance app directly on mobile; falls back to web if app not installed
-    MEXC: mexcapp:// scheme — opens MEXC app directly on mobile
+    Binance: bnc://app.binance.com/en/trade/{BASE}_USDT  → opens Binance app directly
+    MEXC:    mexcapp://www.mexc.com/exchange/{BASE}_USDT  → opens MEXC app directly
 
+    Requires "Open supported links" enabled in phone settings for each app.
     Symbol is always uppercase (BTC not btc).
     """
     base = sym[:-4].upper()   # BTCUSDT → BTC (always uppercase)
 
     if exchange == "Binance":
-        # Encode bnc:// deep link as base64 for the ?_dp= parameter
-        _bnc_deep = f"bnc://app.binance.com/en/trade/{base}_USDT"
-        _dp       = base64.b64encode(_bnc_deep.encode()).decode()
-        trade_url = f"https://www.binance.com/en/trade/{base}_USDT?_dp={_dp}"
+        trade_url = f"bnc://app.binance.com/en/trade/{base}_USDT"
         trade_btn = {"text": "📊 Trade on Binance", "url": trade_url}
     else:
-        # mexcapp:// opens MEXC app directly on mobile
         trade_url = f"mexcapp://www.mexc.com/exchange/{base}_USDT"
         trade_btn = {"text": "📊 Trade on MEXC", "url": trade_url}
 
