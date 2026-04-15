@@ -986,6 +986,7 @@ def _check(sym, ticker, interval):
     if sym in _alerted_price and _alerted_price[sym] == price:
         _rej("frozen_price"); return
 
+
     # Skip already pumped — MEXC micro-caps: allow up to 70% (REDO +56% still valid)
     # Binance: allow up to 80% — matches slow_scan pool limit; liquid coins (FF/ILV/LPT) sustain bigger moves
     _max_pump = 70.0 if exchange == "MEXC" else 80.0
@@ -1188,6 +1189,13 @@ def _check(sym, ticker, interval):
     ratio = buy_v / sell_v
     net   = buy_v - sell_v
 
+    # ── Absolute Net Flow floor (hard — no bypass skips this) ─────────────
+    # CAKE pattern: volume_explosion triggered with net=$68 (buyers ≈ sellers)
+    # Real accumulation needs visible imbalance: $5K Binance, $1.5K MEXC
+    _abs_net_floor = 5_000.0 if exchange == "Binance" else 1_500.0
+    if net < _abs_net_floor:
+        _rej("noise_net"); return
+
     # MOONSHOT override: whale accumulation bypasses soft filters
     is_moonshot = (
         (net > 500_000 and pos24 < 0.60) or   # Whale: $500K+ net near bottom
@@ -1200,8 +1208,9 @@ def _check(sym, ticker, interval):
     _ratio_bypass   = 5.0 if exchange == "MEXC" else 8.0
     momentum_bypass = (ratio >= _ratio_bypass and pos24 < 0.85 and net > 0)
 
-    # Volume Explosion: 10x+ spike + positive net = extraordinary event
-    volume_explosion = (spike >= 10.0 and pos24 < 0.75 and net > 0)
+    # Volume Explosion: 10x+ spike + REAL net (> abs_floor already passed) = extraordinary event
+    # net > 0 replaced by net > _abs_net_floor (already enforced above — but redundant safety)
+    volume_explosion = (spike >= 10.0 and pos24 < 0.75 and net > _abs_net_floor)
 
     if is_moonshot:
         if ratio < 1.5: _rej("low_ratio"); return
@@ -1301,7 +1310,9 @@ def _check(sym, ticker, interval):
     if score < 6.0 and ob_spot < 0.65 and not is_moonshot and not momentum_bypass and not volume_explosion and not _extreme_vol:
         _rej("weak_ob_score"); return
 
-    _score_floor = 2.0 if exchange == "Binance" else 4.0
+    # Binance: raised 2.0 → 3.5 — CAKE(3.8 net=$68) passed at 2.0 despite noise_net
+    # now blocked by noise_net filter above, but 3.5 adds an extra quality gate
+    _score_floor = 3.5 if exchange == "Binance" else 4.0
     if score < _score_floor:
         _rej("low_score"); return
 
