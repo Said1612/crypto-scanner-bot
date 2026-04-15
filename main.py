@@ -962,6 +962,18 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
 #  CORE CHECK
 # ══════════════════════════════════════════════════════
 
+def _calc_ema(closes, period):
+    # type: (list, int) -> float
+    """EMA using SMA seed. Returns last EMA value."""
+    if len(closes) < period:
+        return closes[-1] if closes else 0.0
+    k   = 2.0 / (period + 1)
+    ema = sum(closes[:period]) / period   # SMA seed
+    for c in closes[period:]:
+        ema = c * k + ema * (1 - k)
+    return ema
+
+
 def _check(sym, ticker, interval):
     now      = time.time()
 
@@ -1064,10 +1076,16 @@ def _check(sym, ticker, interval):
             _rej("far_from_low"); return
 
     # ── Step 1: Klines FIRST (1 API call — main filter) ──────────────────
-    candles = fetch_klines(sym, base_url, interval=interval, limit=25)
+    # limit=50: gives stable EMA20 (30 seed + 20 rolling points)
+    candles = fetch_klines(sym, base_url, interval=interval, limit=50)
     if len(candles) < 10: _rej("no_klines"); return
 
     spike, move, avg_vol = vol_spike_and_move(candles)
+
+    # EMA20: trend context used later for bull_trap detection
+    _closes_ema       = [float(c[4]) for c in candles]
+    _ema20            = _calc_ema(_closes_ema, 20)
+    price_above_ema20 = price >= _ema20
 
     # Early move filter: only block clear downtrends (< -1%)
     # Real move_min (1.5%) is applied AFTER funding_rate check below
@@ -1255,11 +1273,27 @@ def _check(sym, ticker, interval):
     else:
         ob_label = "⚪ Balanced"
 
+    # ── Bull Trap filter ──────────────────────────────────────────────────
+    # MBG pattern: 94% bids yet price still drops = institutions SELLING into buy wall
+    # "Liquidity absorption": retail fills buy orders, smart money offloads at those prices
+    # Healthy breakout: 55-82% bids + rising candles | Trap: >88% bids + declining candles
+    if ob_spot > 0.88 and not is_moonshot and not funding_bullish:
+        # Check last 4 closes: is price lower than 3 candles ago?
+        _lc = [float(c[4]) for c in candles[-5:]]
+        _declining = len(_lc) >= 4 and _lc[-1] < _lc[-3]
+        if _declining:
+            log.debug("BULL_TRAP skip %s ob=%.0f%% ema_bull=%s declining", sym, ob_spot*100, ema_bull)
+            _rej("bull_trap"); return
+        # Even without declining candles: extreme bids in a downtrend (bear bias + below EMA20) = trap
+        if market_bias <= -3 and not price_above_ema20:
+            log.debug("BEAR_BIDS skip %s ob=%.0f%% bias=%d ema_bull=False", sym, ob_spot*100, market_bias)
+            _rej("bear_bids"); return
+
     # Funding bearish block — any negative funding = shorts winning = avoid
     if funding_rate is not None and funding_rate < -0.02:
         _rej("bearish_funding"); return
 
-    ema_bull = True
+    ema_bull = price_above_ema20   # True = price above EMA20 on scan interval
 
     # Flash pump detection: 1m candle with spike≥8x AND move≥3% = explosive 1-minute burst
     # CATI/ALCX pattern — reverses very fast, needs tighter exit threshold (4% not 5%)
@@ -1313,6 +1347,16 @@ def _check(sym, ticker, interval):
     _extreme_vol = spike >= 30.0 and net > 0   # real demand confirmed by volume alone
     if score < 6.0 and ob_spot < 0.65 and not is_moonshot and not momentum_bypass and not volume_explosion and not _extreme_vol:
         _rej("weak_ob_score"); return
+
+    # ── Bear market + high bids score penalty ────────────────────────────
+    # In a bearish market (bias ≤ -2), an unusually high bids% (>82%) is a warning:
+    # Smart money may be distributing into retail buy orders (MBG-type trap).
+    # Exception: moonshot / funding_bullish (genuine demand confirmed by funding)
+    if market_bias <= -2 and ob_spot > 0.82 and not is_moonshot and not funding_bullish:
+        _bear_pen = min(1.5, (ob_spot - 0.82) / 0.18 * 1.5)   # 0→+1.5 as ob 82%→100%
+        score = max(0.0, round(score - _bear_pen, 1))
+        log.debug("BEAR_BIDS_PENALTY %s bias=%d ob=%.0f%% -%.1f → score=%.1f",
+                  sym, market_bias, ob_spot * 100, _bear_pen, score)
 
     # Binance: raised 2.0 → 3.5 — CAKE(3.8 net=$68) passed at 2.0 despite noise_net
     # now blocked by noise_net filter above, but 3.5 adds an extra quality gate
