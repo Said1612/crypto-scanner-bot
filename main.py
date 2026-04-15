@@ -61,6 +61,92 @@ SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","I
 # Coins to skip permanently: delisted, suspended, or confirmed manipulation-prone
 BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA"}
 
+# ── Coin Categories — used in daily report Top 10 ──────────────
+COIN_CATEGORIES = {
+    # 🐸 Meme
+    "DOGE":("🐸","Meme"),"SHIB":("🐸","Meme"),"PEPE":("🐸","Meme"),
+    "FLOKI":("🐸","Meme"),"WIF":("🐸","Meme"),"BONK":("🐸","Meme"),
+    "GIGGLE":("🐸","Meme"),"TST":("🐸","Meme"),"BROCCOLI714":("🐸","Meme"),
+    "BROCCOLI":("🐸","Meme"),"PLAY":("🐸","Meme"),"MEME":("🐸","Meme"),
+    "TURBO":("🐸","Meme"),"POPCAT":("🐸","Meme"),"NEIRO":("🐸","Meme"),
+    "BOME":("🐸","Meme"),"DOGS":("🐸","Meme"),"PNUT":("🐸","Meme"),
+    "ACT":("🐸","Meme"),"MOODENG":("🐸","Meme"),"HMSTR":("🐸","Meme"),
+    "NOT":("🐸","Meme"),"BRETT":("🐸","Meme"),"MOG":("🐸","Meme"),
+    "GOAT":("🐸","Meme"),"TRUMP":("🐸","Meme"),"MELANIA":("🐸","Meme"),
+    "FARTCOIN":("🐸","Meme"),"BABYDOGE":("🐸","Meme"),"COW":("🐸","Meme"),
+    "HIPPO":("🐸","Meme"),"CATI":("🐸","Meme"),"SPX":("🐸","Meme"),
+    "GIGA":("🐸","Meme"),"PONKE":("🐸","Meme"),"MYRO":("🐸","Meme"),
+    "SLERF":("🐸","Meme"),"WEN":("🐸","Meme"),"BODEN":("🐸","Meme"),
+    # 🎮 GameFi
+    "ENJ":("🎮","GameFi"),"AXS":("🎮","GameFi"),"SAND":("🎮","GameFi"),
+    "MANA":("🎮","GameFi"),"IMX":("🎮","GameFi"),"GALA":("🎮","GameFi"),
+    "ILV":("🎮","GameFi"),"FF":("🎮","GameFi"),"D":("🎮","GameFi"),
+    "MAGIC":("🎮","GameFi"),"GODS":("🎮","GameFi"),"SLP":("🎮","GameFi"),
+    "TLM":("🎮","GameFi"),"ALICE":("🎮","GameFi"),"SKILL":("🎮","GameFi"),
+    "ATLAS":("🎮","GameFi"),"POLIS":("🎮","GameFi"),"RFOX":("🎮","GameFi"),
+    "DERC":("🎮","GameFi"),"FEVR":("🎮","GameFi"),"SPS":("🎮","GameFi"),
+    "CHR":("🎮","GameFi"),"PYR":("🎮","GameFi"),"CEEK":("🎮","GameFi"),
+    "HERO":("🎮","GameFi"),"QUEST":("🎮","GameFi"),"UFO":("🎮","GameFi"),
+    # 🤖 AI
+    "FET":("🤖","AI"),"AGIX":("🤖","AI"),"OCEAN":("🤖","AI"),
+    "RENDER":("🤖","AI"),"TAO":("🤖","AI"),"HOLO":("🤖","AI"),
+    "NMR":("🤖","AI"),"GRT":("🤖","AI"),"PAAL":("🤖","AI"),
+    "VIRTUAL":("🤖","AI"),"AI16Z":("🤖","AI"),"AIOZ":("🤖","AI"),
+    "IO":("🤖","AI"),"ARKM":("🤖","AI"),"GRASS":("🤖","AI"),
+    "ORAI":("🤖","AI"),"PRIME":("🤖","AI"),"ALT":("🤖","AI"),
+    "SLEEPLESS":("🤖","AI"),"PROMPT":("🤖","AI"),
+    # 🏛 RWA
+    "PLUME":("🏛","RWA"),"ONDO":("🏛","RWA"),"CFG":("🏛","RWA"),
+    "TRU":("🏛","RWA"),"MPL":("🏛","RWA"),"RIO":("🏛","RWA"),
+    "PROPY":("🏛","RWA"),"PROPS":("🏛","RWA"),"PARCL":("🏛","RWA"),
+    # 🖼 NFT
+    "FIO":("🖼","NFT"),"BLUR":("🖼","NFT"),"X2Y2":("🖼","NFT"),
+    "LOOKS":("🖼","NFT"),"RARI":("🖼","NFT"),"RARE":("🖼","NFT"),
+    # ⛏ PoW
+    "BTC":("⛏","PoW"),"LTC":("⛏","PoW"),"ZEC":("⛏","PoW"),
+    "KAS":("⛏","PoW"),"RVN":("⛏","PoW"),"ETC":("⛏","PoW"),
+    "KDA":("⛏","PoW"),"FLUX":("⛏","PoW"),"ALPH":("⛏","PoW"),
+    "BCH":("⛏","PoW"),"ZEN":("⛏","PoW"),"SC":("⛏","PoW"),
+    "XMR":("⛏","PoW"),"DASH":("⛏","PoW"),
+    # 🔧 Infra
+    "WCT":("🔧","Infra"),"DOT":("🔧","Infra"),"LINK":("🔧","Infra"),
+    "BAND":("🔧","Infra"),"API3":("🔧","Infra"),"UMA":("🔧","Infra"),
+    "PYTH":("🔧","Infra"),"IOTX":("🔧","Infra"),"DIA":("🔧","Infra"),
+    "NKN":("🔧","Infra"),"WLD":("🔧","Infra"),"MDT":("🔧","Infra"),
+    "OXT":("🔧","Infra"),"LPT":("🔧","Infra"),
+    # 💎 DeFi
+    "UNI":("💎","DeFi"),"SUSHI":("💎","DeFi"),"CAKE":("💎","DeFi"),
+    "CRV":("💎","DeFi"),"COMP":("💎","DeFi"),"AAVE":("💎","DeFi"),
+    "SNX":("💎","DeFi"),"DYDX":("💎","DeFi"),"GMX":("💎","DeFi"),
+    "JOE":("💎","DeFi"),"RAY":("💎","DeFi"),"1INCH":("💎","DeFi"),
+    "PERP":("💎","DeFi"),"CVX":("💎","DeFi"),"LDO":("💎","DeFi"),
+    "PENDLE":("💎","DeFi"),"ENA":("💎","DeFi"),"DUSK":("💎","DeFi"),
+    "BIFI":("💎","DeFi"),"BAL":("💎","DeFi"),"DEXE":("💎","DeFi"),
+    # ⛓ L1/L2
+    "ETH":("⛓","L1/L2"),"SOL":("⛓","L1/L2"),"AVAX":("⛓","L1/L2"),
+    "ADA":("⛓","L1/L2"),"BNB":("⛓","L1/L2"),"MATIC":("⛓","L1/L2"),
+    "ARB":("⛓","L1/L2"),"OP":("⛓","L1/L2"),"NEAR":("⛓","L1/L2"),
+    "ATOM":("⛓","L1/L2"),"FTM":("⛓","L1/L2"),"TRX":("⛓","L1/L2"),
+    "XRP":("⛓","L1/L2"),"XLM":("⛓","L1/L2"),"ONE":("⛓","L1/L2"),
+    "HBAR":("⛓","L1/L2"),"VET":("⛓","L1/L2"),"APT":("⛓","L1/L2"),
+    "SUI":("⛓","L1/L2"),"SEI":("⛓","L1/L2"),"INJ":("⛓","L1/L2"),
+    "TON":("⛓","L1/L2"),"STX":("⛓","L1/L2"),"KLAY":("⛓","L1/L2"),
+    "CELO":("⛓","L1/L2"),"EGLD":("⛓","L1/L2"),"ALGO":("⛓","L1/L2"),
+    "ONT":("⛓","L1/L2"),"ONG":("⛓","L1/L2"),"OSMO":("⛓","L1/L2"),
+    # 🧬 DeSci/Bio
+    "BIO":("🧬","DeSci"),"ATH":("🧬","DeSci"),"VITA":("🧬","DeSci"),
+    # ₿ BTC Ecosystem
+    "ORDI":("₿","BTC Eco"),"SATS":("₿","BTC Eco"),"RATS":("₿","BTC Eco"),
+    # 🔒 Privacy
+    "SCRT":("🔒","Privacy"),"BEAM":("🔒","Privacy"),"ROSE":("🔒","Privacy"),
+    # 📦 Storage
+    "FIL":("📦","Storage"),"AR":("📦","Storage"),"THETA":("📦","Storage"),
+    # 💰 Exchange
+    "OKB":("💰","Exchange"),"CRO":("💰","Exchange"),"MX":("💰","Exchange"),
+    # 🔐 Security/Oracle
+    "MINA":("🔐","ZK"),"DUSK":("🔐","ZK"),"ZCASH":("🔐","ZK"),
+}
+
 MEXC_BASE    = "https://api.mexc.com/api/v3"
 MEXC_FUTURES = "https://contract.mexc.com/api/v1"
 
@@ -712,16 +798,40 @@ def check_milestones(all_t):
             })
             save_state()   # persist immediately so restart won't lose it
 
+def _get_category(sym):
+    """Return (emoji, name) category for a symbol."""
+    base = sym[:-4] if sym.endswith("USDT") else sym
+    return COIN_CATEGORIES.get(base, ("❓", "Other"))
+
+def _gain_icon(pct):
+    """Gain icon: 💎 ≥20%, 🔥 ≥15%, 🏆 <15%."""
+    if pct >= 20: return "💎"
+    if pct >= 15: return "🔥"
+    return "🏆"
+
+def _fp_report(p):
+    """Entry price format matching Wolf Flow style.
+    p≥10 → 4 decimals ($75.0000, $4.4800)
+    p<1  → 6 decimals ($0.075000, $0.007920)
+    """
+    if p >= 10:  return f"{p:.4f}"
+    if p >= 1:   return f"{p:.4f}"
+    return f"{p:.6f}"
+
+_RANK_EMOJIS = ["🥇","🥈","🥉","4️⃣","5️⃣","6️⃣","7️⃣","8️⃣","9️⃣","🔟"]
+
+
 def send_daily_report(reset=True):
-    """Sends the daily performance report.
+    """Sends the daily performance report (Wolf Flow format).
     reset=True  → automatic midnight report (clears data for next day)
     reset=False → on-demand /report command (keeps data intact)
     """
     global daily_results, daily_diag
-    now  = datetime.now(timezone.utc)
-    date = now.strftime("%d %b %Y")
+    now      = datetime.now(timezone.utc)
+    date     = now.strftime("%d %b %Y")
+    time_str = now.strftime("%H:%M")
 
-    # Include active (still tracking) + completed
+    # ── Compile all entries (active tracking + completed) ────────────────
     all_entries = []
     for sym, info in tracking.items():
         all_entries.append({
@@ -737,89 +847,77 @@ def send_daily_report(reset=True):
         r.setdefault("active", False)
         all_entries.append(r)
 
-    total    = len(all_entries)
-    wins     = [e for e in all_entries if e["success"]]
-    losses   = [e for e in all_entries if not e["success"]]
-    win_rate = len(wins) / total * 100 if total else 0.0
-    avg_pk   = sum(e["max"] for e in all_entries) / total if total else 0.0
-    total_pct = sum(e["max"] for e in wins)   # cumulative % of winning trades
+    total     = len(all_entries)
+    wins      = [e for e in all_entries if e["success"]]
+    losses    = [e for e in all_entries if not e["success"]]
+    avg_pk    = sum(e["max"] for e in all_entries) / total if total else 0.0
+    total_pct = sum(e["max"] for e in wins)
 
-    # Exchange breakdown
-    mexc_sigs = [e for e in all_entries if e.get("exchange") == "MEXC"]
-    bn_sigs   = [e for e in all_entries if e.get("exchange") == "Binance"]
-    mexc_wins = sum(1 for e in mexc_sigs if e["success"])
-    bn_wins   = sum(1 for e in bn_sigs   if e["success"])
+    # ── Part 1: Daily Symbol Report ──────────────────────────────────────
+    SHOW_MAX      = 15
+    wins_sorted   = sorted(wins, key=lambda x: -x["max"])
+    shown         = wins_sorted[:SHOW_MAX]
+    remaining     = total - len(shown)
 
-    # Filter stats
-    total_filtered = sum(daily_diag.values())
-    top_filters    = sorted(daily_diag.items(), key=lambda x: -x[1])[:5]
-    filter_str     = "  ".join(f"{k.replace('_','-')}={v}" for k, v in top_filters) if top_filters else "none"
-
-    # ── Build report ──────────────────────────────────────────────────────
-    lines = [
-        f"📊 *تقرير القناص اليومي | MAFIO*",
-        f"📅 {date}  ·  {REPORT_HOUR:02d}:00 UTC",
-        f"━━━━━━━━━━━━━━━━━━━━━━━━",
-        f"",
-        f"✅ ناجحة: *{len(wins)}*   ❌ خاسرة: *{len(losses)}*   🎯 *{win_rate:.0f}%*",
-        f"📈 متوسط الربح: *+{avg_pk:.1f}%*",
-        f"💰 مجموع الأرباح: *+{total_pct:.1f}%*",
-        f"",
-        f"📡 *{len(mexc_sigs)} MEXC* ({mexc_wins} ناجحة)  ·  *{len(bn_sigs)} Binance* ({bn_wins} ناجحة)",
+    lines1 = [
+        "🎯 *MAFIO SNIPER*",
+        "📊 Daily Symbol Report",
+        f"{date} UTC",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"🔔 Active  ({total} symbols)",
+        f"   ✅ {len(wins)} success  ❌ {len(losses)} miss"
+        f"   avg +{avg_pk:.2f}%  total +{total_pct:.2f}%",
     ]
-
-    # Winning trades — full detail list
-    if wins:
-        wins_sorted = sorted(wins, key=lambda x: -x["max"])
-        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━━━",
-                  f"🏆 *الصفقات الناجحة ({len(wins)}):*", ""]
-        for e in wins_sorted:
-            _sym  = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
-            _ex   = "🟠" if e.get("exchange") == "MEXC" else "🟡"
-            _act  = " 🔴" if e.get("active") else ""
-            lines.append(
-                f"🏆 *#{_sym}*{_act}  {_ex}\n"
-                f"   دخول: `${_fp(e['entry'])}`  "
-                f"↑ `+{e['max']:.1f}%`  "
-                f"⏱ {_tstr(e['elapsed'])}"
-            )
-
-    # Losing trades — compact
-    if losses:
-        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━━━",
-                  f"📉 *لم تحقق الهدف ({len(losses)}):*", ""]
-        for e in sorted(losses, key=lambda x: -x["max"]):
-            _sym = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
-            _ex  = "🟠" if e.get("exchange") == "MEXC" else "🟡"
-            lines.append(f"  • *#{_sym}*  {_ex}  {e['max']:+.1f}%")
-
-    # Filters at the bottom — compact
-    lines += [
-        "",
-        "━━━━━━━━━━━━━━━━━━━━━━━━",
-        f"🚫 محظورة اليوم: *{total_filtered}*",
-        f"  {filter_str}",
+    for e in shown:
+        _icon = "💀" if not e.get("active") else "🔴"
+        lines1.append(
+            f"  🏆 {e['sym']} {_icon}  entry ${_fp_report(e['entry'])}"
+            f"  max +{e['max']:.2f}%  ⏱ {_tstr(e['elapsed'])}"
+        )
+    if remaining > 0:
+        lines1.append(f"  +{remaining} more")
+    lines1 += [
+        "━━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"Report sent daily at {REPORT_HOUR:02d}:00 UTC",
     ]
     if not reset:
-        lines.append("📌 /report on-demand (data not reset)")
+        lines1.append("📌 /report on-demand (data not reset)")
 
-    report_text = "\n".join(lines)
+    # ── Part 2: Top 10 Performers ─────────────────────────────────────────
+    top10 = sorted(all_entries, key=lambda x: -x["max"])[:10]
 
-    # Split into ≤4000-char chunks (Telegram limit = 4096)
-    _CHUNK = 4000
-    chunks = [report_text[i:i+_CHUNK] for i in range(0, len(report_text), _CHUNK)]
+    lines2 = [
+        "━━━━━━━━━━━━━━━━━━━━━━━━━",
+        "🏆 Top 10 Performers",
+        f"{date}  {time_str}",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━",
+    ]
+    for i, e in enumerate(top10):
+        rank          = _RANK_EMOJIS[i] if i < len(_RANK_EMOJIS) else f"{i+1}."
+        cat_em, cat_n = _get_category(e["sym"])
+        g_icon        = _gain_icon(e["max"])
+        lines2.append("")
+        lines2.append(f"{rank}  {e['sym']}")
+        lines2.append(f"   🏷 Category:  {cat_em} {cat_n}")
+        lines2.append(f"   {g_icon} Gain:  +{e['max']:.2f}%")
+        if i < len(top10) - 1:
+            lines2.append("─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─")
+    lines2.append("")
+    lines2.append("━━━━━━━━━━━━━━━━━━━━━━━━━")
+
+    # ── Send both parts ───────────────────────────────────────────────────
     ok = False
-    for chunk in chunks:
-        if send(chunk):
+    for part in ["\n".join(lines1), "\n".join(lines2)]:
+        if part.strip() and send(part):
             ok = True
+
     if not ok:
         log.error("Daily report FAILED to send")
         raise RuntimeError("send() returned False — Telegram delivery failed")
-    log.info("Daily report: signals=%d wins=%d win_rate=%.1f%% filtered=%d",
-             total, len(wins), win_rate, total_filtered)
+    log.info("Daily report: total=%d wins=%d avg=%.1f%% total_pct=%.1f%%",
+             total, len(wins), avg_pk, total_pct)
 
     if reset:
-        # Reset for next day (midnight auto-report only)
         daily_results = []
         daily_diag.clear()
         save_state()
@@ -901,7 +999,7 @@ def _tstr(e):
     if e >= 3600:
         h = e // 3600
         m = (e % 3600) // 60
-        return f"{h}h {m}m" if m else f"{h}h"
+        return f"{h}h {m}m"   # always show minutes (Wolf Flow: "5h 0m")
     if e >= 60:
         return f"{e // 60}m"
     return f"{e}s"
