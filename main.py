@@ -25,6 +25,7 @@ PROXY_URL      = os.getenv("PROXY_URL", "")   # e.g. http://user:pass@host:port
 
 FAST_SCAN_S      = 5     # every 5s — confirmed working: catches REPAI/NEOS/BLINKY type explosions
 SLOW_SCAN_S      = 300   # every 5min (1h klines)
+SUPER_SCAN_S     = 900   # every 15min — SUPERTREND(10,3) flip scanner (BIO/ORDI/币安人生 type)
 COOLDOWN         = 7200  # 2h per coin
 FAST_TICKER_MOVE = 0.3   # 5s price delta trigger — lowered 0.5→0.3 to catch gradual pumps (TRU/CTSI/DUSK)
 
@@ -79,6 +80,7 @@ daily_diag    : Dict[str, int]   = {}   # accumulated filter rejections for the 
 last_fast     = 0.0
 last_mid      = 0.0
 last_slow     = 0.0
+last_super    = 0.0
 last_bias_log = 0.0
 last_report        = 0.0   # last daily report sent (unix ts)
 last_report_date   = ""    # "YYYY-MM-DD" — ensures exactly one report per calendar day
@@ -1636,11 +1638,217 @@ def slow_scan(all_t):
             daily_diag[k] = daily_diag.get(k, 0) + v
 
 # ══════════════════════════════════════════════════════
+#  SUPERTREND SCANNER
+# ══════════════════════════════════════════════════════
+
+def _calc_supertrend(candles, period=10, mult=3.0):
+    """
+    SUPERTREND(period, mult) using Wilder's ATR (RMA).
+    Returns list of is_bullish (True = price above ST = buy zone) per candle.
+    """
+    n = len(candles)
+    if n < period + 2:
+        return [True] * n
+    H  = [float(c[2]) for c in candles]
+    L  = [float(c[3]) for c in candles]
+    C  = [float(c[4]) for c in candles]
+
+    # True Range
+    TR = []
+    for i in range(n):
+        pc = C[i-1] if i > 0 else L[i]
+        TR.append(max(H[i]-L[i], abs(H[i]-pc), abs(L[i]-pc)))
+
+    # Wilder's ATR (RMA smoothing)
+    atr = [0.0] * n
+    atr[period-1] = sum(TR[:period]) / period
+    for i in range(period, n):
+        atr[i] = (atr[i-1] * (period-1) + TR[i]) / period
+
+    # Basic bands
+    up_b = [(H[i]+L[i])/2 + mult*atr[i] for i in range(n)]
+    dn_b = [(H[i]+L[i])/2 - mult*atr[i] for i in range(n)]
+
+    # Final bands: trend-locked (upper only drops, lower only rises)
+    fu = list(up_b)
+    fd = list(dn_b)
+    trend = [True] * n   # True = bullish
+
+    for i in range(1, n):
+        fu[i] = min(up_b[i], fu[i-1]) if C[i-1] < fu[i-1] else up_b[i]
+        fd[i] = max(dn_b[i], fd[i-1]) if C[i-1] > fd[i-1] else dn_b[i]
+        if trend[i-1]:     # was bullish: stay bullish unless price < lower band
+            trend[i] = C[i] >= fd[i]
+        else:              # was bearish: flip to bullish only when price > upper band
+            trend[i] = C[i] >  fu[i]
+
+    return trend
+
+
+def scan_supertrend(all_t):
+    """
+    SUPERTREND(10,3) flip scanner on 1h candles.
+    Catches slow-trending coins (BIO/ORDI/币安人生 type) missed by spike scanners:
+    - No spike requirement — trend confirmation, not explosion
+    - Fires when ST flips bearish→bullish within last 3 candles
+    - Relaxed net_min vs spike scanner (1h window, trend-based)
+    Runs every SUPER_SCAN_S (15 min).
+    """
+    now_ts   = time.time()
+    _st_diag = {}
+
+    def _rj(r):
+        _st_diag[r] = _st_diag.get(r, 0) + 1
+
+    # Pool: both exchanges, $3M+ daily volume, not in cooldown
+    candidates = [
+        (s, t) for s, t in all_t.items()
+        if t["vol"] >= 3_000_000
+        and s.endswith("USDT")
+        and s[:-4] not in STABLECOINS
+        and now_ts - alerted.get(s, 0) >= COOLDOWN
+    ]
+    candidates.sort(key=lambda x: -x[1]["vol"])
+    candidates = candidates[:350]   # cap API calls
+
+    log.info("scan_supertrend: pool=%d", len(candidates))
+    fired = 0
+
+    for sym, ticker in candidates:
+        price    = ticker["price"]
+        vol_24h  = ticker["vol"]
+        exchange = ticker["exchange"]
+        base_url = ticker["base_url"]
+        change   = ticker["change"]
+
+        # Skip frozen/stale tickers
+        if change == 0.0 and vol_24h < 1_000_000:
+            _rj("st_frozen"); continue
+
+        # Skip absolute top of range (late entry)
+        rng24 = ticker["high24"] - ticker["low24"]
+        pos24 = (price - ticker["low24"]) / rng24 if rng24 > 0 else 0.5
+        if pos24 > 0.90:
+            _rj("st_top"); continue
+
+        # Market bias gate — skip micro-caps in strong bear
+        if not should_signal(get_tier(vol_24h)["name"], market_bias, exchange):
+            _rj("st_bias"); continue
+
+        # Klines: 1h Binance, 60m MEXC — 35 candles for stable ATR10
+        _kl = "1h" if exchange == "Binance" else "60m"
+        candles = fetch_klines(sym, base_url, interval=_kl, limit=35)
+        if len(candles) < 15:
+            _rj("st_no_klines"); continue
+
+        # Compute SUPERTREND(10,3)
+        trend = _calc_supertrend(candles, period=10, mult=3.0)
+        if len(trend) < 5:
+            _rj("st_short"); continue
+
+        # Must be currently bullish
+        if not trend[-1]:
+            _rj("st_bearish"); continue
+
+        # Detect flip: bearish→bullish within last 6 candles (6h window)
+        # trend[-1]=True + one of previous 6 candles was bearish
+        # Wide window: BIO/ORDI flip 3-5h before optimal volume entry
+        flip_ago = None
+        for back in range(1, 7):
+            if len(trend) > back and not trend[-(back + 1)]:
+                flip_ago = back
+                break
+        if flip_ago is None:
+            _rj("st_no_flip"); continue   # been bullish >6h already
+
+        # Volume confirmation: current candle > 1.3× 10-candle average
+        try:
+            vol_now = float(candles[-1][5])
+            vol_avg = sum(float(c[5]) for c in candles[-11:-1]) / 10
+            vol_ratio = vol_now / vol_avg if vol_avg > 0 else 1.0
+        except Exception:
+            vol_ratio = 1.0
+        if vol_ratio < 1.3:
+            _rj("st_low_vol"); continue
+
+        # Net flow — 60-min window (relaxed floor vs spike scanner)
+        buy_v, sell_v = fetch_agg_trades(sym, base_url, minutes=60)
+        if sell_v <= 0:
+            _rj("st_no_trades"); continue
+        net = buy_v - sell_v
+        _net_floor = 3_000.0 if exchange == "MEXC" else 8_000.0
+        if net < _net_floor:
+            _rj("st_low_net"); continue
+
+        # Order book: minimal threshold (trend-following, not explosion)
+        ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
+        if ob_spot < 0.44:
+            _rj("st_ob_sellers"); continue
+
+        # Score check
+        tier  = get_tier(vol_24h)
+        score = _calc_score(pos24, net, _net_floor, ob_spot, vol_ratio)
+        if score < 3.5:
+            _rj("st_low_score"); continue
+
+        # Dedup: don't double-fire same coin within 60s
+        if now_ts - _signal_dedup.get(sym, 0) < 60:
+            continue
+
+        # ── Build signal ──────────────────────────────────────
+        _, badge   = _register_confirm(sym, "supertrend")
+        ob_lbl     = "🟢 مشترون" if ob_spot > 0.58 else ("🔴 بائعون" if ob_spot < 0.46 else "⚪ متوازن")
+        _ex_flag   = "🟡 Binance" if exchange == "Binance" else "🟠 MEXC"
+        _flip_txt  = {1: "آخر شمعة", 2: "منذ 2h", 3: "منذ 3h"}.get(flip_ago, "حديث")
+        _net_str   = f"+${net/1000:.1f}K" if net < 1_000_000 else f"+${net/1_000_000:.2f}M"
+        _vol_str   = f"{vol_ratio:.1f}x"
+
+        msg = (
+            f"📈 *SUPERTREND BREAKOUT* 📈 {tier['name']} {badge}\n"
+            f"*#{sym[:-4]}* | {_ex_flag}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"💰 السعر: `${_fp(price)}`  📈 `{change:+.2f}%`\n"
+            f"🟢 Supertrend(10,3) تحول صاعد — {_flip_txt}\n"
+            f"⏰ حجم الشمعة: `{_vol_str}` فوق المتوسط\n"
+            f"💵 Net Flow (1h): `{_net_str}`\n"
+            f"📊 OB: `{int(ob_spot*100)}%` {ob_lbl}\n"
+            f"⚡ Score: `{score:.1f}/10`\n"
+            f"📉 24h: H `${_fp(ticker['high24'])}`  L `${_fp(ticker['low24'])}`"
+        )
+
+        keyboard = _trade_keyboard(sym, exchange)
+        ok, sig_msg_id = send_ex(msg, keyboard)
+        if ok:
+            fired += 1
+            _signal_dedup[sym]   = now_ts
+            _alerted_price[sym]  = price
+            alerted[sym]         = now_ts
+            tracking[sym] = {
+                "entry":      price,
+                "t0":         now_ts,
+                "hit":        set(),
+                "max":        0.0,
+                "exchange":   exchange,
+                "is_flash":   False,
+                "sig_msg_id": sig_msg_id,
+            }
+            save_state()
+            log.info("SUPERTREND %s price=%.6g vol=%.1fx net=%s flip=%dh score=%.1f",
+                     sym, price, vol_ratio, _net_str, flip_ago, score)
+
+        time.sleep(0.15)
+
+    if _st_diag:
+        parts = sorted(_st_diag.items(), key=lambda x: -x[1])
+        log.info("ST_DIAG fired=%d: %s", fired, " | ".join(f"{k}={v}" for k, v in parts))
+
+
+# ══════════════════════════════════════════════════════
 #  MAIN
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow, last_report, last_report_date
+    global last_fast, last_slow, last_super, last_report, last_report_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     register_commands()   # register /report in Telegram menu
@@ -1651,9 +1859,10 @@ def main():
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
         f"📡 Exchange: *MEXC* 🟠{'  +  *Binance* 🟡' if USE_BINANCE else ''}\n"
-        f"⚡ Fast scan (1m):  every {FAST_SCAN_S}s   δ≥{FAST_TICKER_MOVE}%\n"
-        f"🎯 Mid scan  (5m):  every {MID_SCAN_S}s   top 60 movers\n"
-        f"📊 Slow scan (1h):  every {SLOW_SCAN_S//60}min\n"
+        f"⚡ Fast scan (1m):   every {FAST_SCAN_S}s   δ≥{FAST_TICKER_MOVE}%\n"
+        f"🎯 Mid scan  (5m):   every {MID_SCAN_S}s   top 60 movers\n"
+        f"📊 Slow scan (1h):   every {SLOW_SCAN_S//60}min\n"
+        f"📈 Super scan (1h):  every {SUPER_SCAN_S//60}min — Supertrend flip\n"
         "📊 Tiers: Micro / Small / Mid / Large cap\n"
         "📈 Market Bias: Breadth + CVD + Taker-buy\n"
         "💰 Funding Rate: Bullish/Bearish detection\n"
@@ -1725,6 +1934,10 @@ def main():
             if now - last_slow >= SLOW_SCAN_S:
                 last_slow = now
                 slow_scan(all_t)
+
+            if now - last_super >= SUPER_SCAN_S:
+                last_super = now
+                scan_supertrend(all_t)
 
         except KeyboardInterrupt:
             log.info("Stopped."); break
