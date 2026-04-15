@@ -526,17 +526,19 @@ def _trade_keyboard(sym, exchange, sig_msg_id=None):
     """
     Build Telegram inline_keyboard with app deep links.
 
-    Binance: bnc://app.binance.com/en/trade/{BASE}_USDT  → opens Binance app directly
+    Binance: https://www.binance.com/en/trade/{BASE}_USDT?_dp=base64(bnc://...)
+             → opens web on desktop, opens Binance app on mobile via _dp param
     MEXC:    mexcapp://www.mexc.com/exchange/{BASE}_USDT  → opens MEXC app directly
 
-    Requires "Open supported links" enabled in phone settings for each app.
     Symbol is always uppercase (BTC not btc).
     """
     base = sym[:-4].upper()   # BTCUSDT → BTC (always uppercase)
 
     if exchange == "Binance":
-        trade_url = f"bnc://app.binance.com/en/trade/{base}_USDT"
-        trade_btn = {"text": "📊 Trade on Binance", "url": trade_url}
+        _bnc_deep  = f"bnc://app.binance.com/en/trade/{base}_USDT"
+        _bnc_b64   = base64.b64encode(_bnc_deep.encode()).decode()
+        trade_url  = f"https://www.binance.com/en/trade/{base}_USDT?_dp={_bnc_b64}"
+        trade_btn  = {"text": "📊 Trade on Binance", "url": trade_url}
     else:
         trade_url = f"mexcapp://www.mexc.com/exchange/{base}_USDT"
         trade_btn = {"text": "📊 Trade on MEXC", "url": trade_url}
@@ -732,11 +734,12 @@ def send_daily_report(reset=True):
         r.setdefault("active", False)
         all_entries.append(r)
 
-    total   = len(all_entries)
-    success = sum(1 for e in all_entries if e["success"])
-    miss    = total - success
-    win_rate = success / total * 100 if total else 0.0
+    total    = len(all_entries)
+    wins     = [e for e in all_entries if e["success"]]
+    losses   = [e for e in all_entries if not e["success"]]
+    win_rate = len(wins) / total * 100 if total else 0.0
     avg_pk   = sum(e["max"] for e in all_entries) / total if total else 0.0
+    total_pct = sum(e["max"] for e in wins)   # cumulative % of winning trades
 
     # Exchange breakdown
     mexc_sigs = [e for e in all_entries if e.get("exchange") == "MEXC"]
@@ -744,63 +747,58 @@ def send_daily_report(reset=True):
     mexc_wins = sum(1 for e in mexc_sigs if e["success"])
     bn_wins   = sum(1 for e in bn_sigs   if e["success"])
 
-    # Best / worst
-    completed = [e for e in all_entries if not e.get("active")]
-    best  = max(completed, key=lambda x: x["max"],  default=None)
-    worst = min(completed, key=lambda x: x["max"],  default=None)
-
-    # Milestone breakdown (among successes)
-    ms10  = sum(1 for e in all_entries if e["max"] >= 10)
-    ms20  = sum(1 for e in all_entries if e["max"] >= 20)
-    ms50  = sum(1 for e in all_entries if e["max"] >= 50)
-
-    # Filter stats for the day
+    # Filter stats
     total_filtered = sum(daily_diag.values())
-    top_filters = sorted(daily_diag.items(), key=lambda x: -x[1])[:5]
-    # Replace _ with - in filter names: late_entry → late-entry (avoids Markdown italic error)
-    filter_str = "  ".join(f"{k.replace('_','-')}={v}" for k, v in top_filters) if top_filters else "none"
+    top_filters    = sorted(daily_diag.items(), key=lambda x: -x[1])[:5]
+    filter_str     = "  ".join(f"{k.replace('_','-')}={v}" for k, v in top_filters) if top_filters else "none"
 
+    # ── Build report ──────────────────────────────────────────────────────
     lines = [
-        f"📊 *MAFIO Daily Report*",
-        f"📅 {date} UTC  ·  {REPORT_HOUR:02d}:00",
-        f"━━━━━━━━━━━━━━━━━━━━",
+        f"📊 *تقرير القناص اليومي | MAFIO*",
+        f"📅 {date}  ·  {REPORT_HOUR:02d}:00 UTC",
+        f"━━━━━━━━━━━━━━━━━━━━━━━━",
         f"",
-        f"🔔 Signals sent: *{total}*",
-        f"✅ Win (≥5%): *{success}*  ❌ Miss: *{miss}*",
-        f"🎯 Win Rate: *{win_rate:.1f}%*",
-        f"📈 Avg Peak: *+{avg_pk:.2f}%*",
+        f"✅ ناجحة: *{len(wins)}*   ❌ خاسرة: *{len(losses)}*   🎯 *{win_rate:.0f}%*",
+        f"📈 متوسط الربح: *+{avg_pk:.1f}%*",
+        f"💰 مجموع الأرباح: *+{total_pct:.1f}%*",
         f"",
-        f"🏆 Milestones reached:",
-        f"  +10%: {ms10}  |  +20%: {ms20}  |  +50%: {ms50}",
-        f"",
-        f"📡 Exchange breakdown:",
-        f"  🟠 MEXC:    {len(mexc_sigs)} signals, {mexc_wins} wins",
-        f"  🟡 Binance: {len(bn_sigs)} signals, {bn_wins} wins",
-        f"",
+        f"📡 *{len(mexc_sigs)} MEXC* ({mexc_wins} ناجحة)  ·  *{len(bn_sigs)} Binance* ({bn_wins} ناجحة)",
     ]
 
-    # Top 3 trades by peak gain
-    top3 = sorted(completed, key=lambda x: -x["max"])[:3]
-    if top3:
-        lines.append(f"🏆 Top 3 صفقات:")
-        for i, e in enumerate(top3, 1):
-            _s = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
-            _ex = "🟠" if e.get("exchange") == "MEXC" else "🟡"
-            lines.append(f"  {i}. *#{_s}*  +{e['max']:.2f}%  {_ex}  ⏱{_tstr(e['elapsed'])}")
+    # Winning trades — full detail list
+    if wins:
+        wins_sorted = sorted(wins, key=lambda x: -x["max"])
+        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━━━",
+                  f"🏆 *الصفقات الناجحة ({len(wins)}):*", ""]
+        for e in wins_sorted:
+            _sym  = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
+            _ex   = "🟠" if e.get("exchange") == "MEXC" else "🟡"
+            _act  = " 🔴" if e.get("active") else ""
+            lines.append(
+                f"🏆 *#{_sym}*{_act}  {_ex}\n"
+                f"   دخول: `${_fp(e['entry'])}`  "
+                f"↑ `+{e['max']:.1f}%`  "
+                f"⏱ {_tstr(e['elapsed'])}"
+            )
 
-    if worst and worst is not best:
-        w = worst["sym"][:-4] if worst["sym"].endswith("USDT") else worst["sym"]
-        lines.append(f"💀 Worst: *#{w}*  +{worst['max']:.2f}%"
-                     f"  ({worst.get('exchange','?')})")
+    # Losing trades — compact
+    if losses:
+        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━━━",
+                  f"📉 *لم تحقق الهدف ({len(losses)}):*", ""]
+        for e in sorted(losses, key=lambda x: -x["max"]):
+            _sym = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
+            _ex  = "🟠" if e.get("exchange") == "MEXC" else "🟡"
+            lines.append(f"  • *#{_sym}*  {_ex}  {e['max']:+.1f}%")
 
+    # Filters at the bottom — compact
     lines += [
-        f"",
-        f"🚫 Filtered today: *{total_filtered}*",
-        f"  Top: {filter_str}",
-        f"━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"🚫 محظورة اليوم: *{total_filtered}*",
+        f"  {filter_str}",
     ]
     if not reset:
-        lines.append(f"📌 /report on-demand (data not reset)")
+        lines.append("📌 /report on-demand (data not reset)")
 
     report_text = "\n".join(lines)
 
@@ -815,7 +813,7 @@ def send_daily_report(reset=True):
         log.error("Daily report FAILED to send")
         raise RuntimeError("send() returned False — Telegram delivery failed")
     log.info("Daily report: signals=%d wins=%d win_rate=%.1f%% filtered=%d",
-             total, success, win_rate, total_filtered)
+             total, len(wins), win_rate, total_filtered)
 
     if reset:
         # Reset for next day (midnight auto-report only)
