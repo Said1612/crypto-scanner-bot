@@ -617,20 +617,21 @@ def _sig_link(msg_id):
 
 def _trade_keyboard(sym, exchange, sig_msg_id=None):
     """
-    Build Telegram inline_keyboard with app deep links.
+    Build Telegram inline_keyboard with trade links.
+    Telegram only accepts http/https URLs in inline buttons.
 
-    Binance: binance://app.binance.com/en/trade/{BASE}_USDT  → opens Binance app directly
-    MEXC:    mexcapp://www.mexc.com/exchange/{BASE}_USDT      → opens MEXC app directly
-
-    Symbol is always uppercase (BTC not btc).
+    Binance: https://...?_dp=base64(bnc://...) → web on desktop, opens app on mobile
+    MEXC:    https://www.mexc.com/exchange/...  → web fallback (mexcapp:// rejected by TG)
     """
-    base = sym[:-4].upper()   # BTCUSDT → BTC (always uppercase)
+    base = sym[:-4].upper()
 
     if exchange == "Binance":
-        trade_url = f"binance://app.binance.com/en/trade/{base}_USDT"
-        trade_btn = {"text": "📊 Trade on Binance", "url": trade_url}
+        _bnc_deep  = f"bnc://app.binance.com/en/trade/{base}_USDT"
+        _bnc_b64   = base64.b64encode(_bnc_deep.encode()).decode()
+        trade_url  = f"https://www.binance.com/en/trade/{base}_USDT?_dp={_bnc_b64}"
+        trade_btn  = {"text": "📊 Trade on Binance", "url": trade_url}
     else:
-        trade_url = f"mexcapp://www.mexc.com/exchange/{base}_USDT"
+        trade_url = f"https://www.mexc.com/exchange/{base}_USDT"
         trade_btn = {"text": "📊 Trade on MEXC", "url": trade_url}
 
     rows = [[trade_btn]]
