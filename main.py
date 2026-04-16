@@ -1349,6 +1349,15 @@ def _check(sym, ticker, interval):
     # net > 0 replaced by net > _abs_net_floor (already enforced above — but redundant safety)
     volume_explosion = (spike >= 10.0 and pos24 < 0.75 and net > _abs_net_floor)
 
+    # ── Volume Absorption filter ────────────────────────────────────────
+    # GLMR pattern: spike=34.7x + move=+0.87% = institutions absorbing liquidity
+    # WITHOUT moving price. High volume + tiny price move = distribution or
+    # accumulation zone, NOT a breakout. Real breakouts pair volume with price.
+    # Rule: when spike ≥ 20x but move < 1.5%, reject as absorption.
+    # Exception: is_moonshot (24h change already huge — momentum confirmed elsewhere)
+    if spike >= 20.0 and move < 1.5 and not is_moonshot:
+        _rej("vol_absorption"); return
+
     if is_moonshot:
         if ratio < 1.5: _rej("low_ratio"); return
     elif momentum_bypass:
