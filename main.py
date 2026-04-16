@@ -1924,19 +1924,27 @@ def scan_supertrend(all_t):
         if sell_v <= 0:
             _rj("st_no_trades"); continue
         net = buy_v - sell_v
-        _net_floor = 3_000.0 if exchange == "MEXC" else 8_000.0
+        # Net flow — raised floors vs original: trend signals need real conviction
+        # Binance: $8K → $20K (STABLE had only $18.4K = fake/dust flow)
+        # MEXC: $3K → $6K (keeps micro-cap sensitivity but filters noise)
+        _net_floor = 6_000.0 if exchange == "MEXC" else 20_000.0
         if net < _net_floor:
             _rj("st_low_net"); continue
 
-        # Order book: minimal threshold (trend-following, not explosion)
+        # Order book: block suspicious distribution (ob > 83% = smart money selling into bids)
+        # STABLE had 86% ob but no move = classic distribution. 88% triggers bull_trap in _check
+        # but supertrend needs earlier block since it has no bull_trap filter
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
         if ob_spot < 0.44:
             _rj("st_ob_sellers"); continue
+        if ob_spot > 0.83:
+            _rj("st_high_ob"); continue   # suspicious distribution pattern
 
-        # Score check
+        # Score check — raised from 3.5 → 5.0
+        # Trend signals with score < 5 are weak (STABLE=5.1 barely passed at 3.5 and didn't move)
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, vol_ratio)
-        if score < 3.5:
+        if score < 5.0:
             _rj("st_low_score"); continue
 
         # Dedup: don't double-fire same coin within 60s
