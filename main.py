@@ -1871,9 +1871,9 @@ def scan_supertrend(all_t):
         if not should_signal(get_tier(vol_24h)["name"], market_bias, exchange):
             _rj("st_bias"); continue
 
-        # Klines: 1h Binance, 60m MEXC — 35 candles for stable ATR10
+        # Klines: 1h Binance, 60m MEXC — 55 candles for 12h flip window + stable ATR10
         _kl = "1h" if exchange == "Binance" else "60m"
-        candles = fetch_klines(sym, base_url, interval=_kl, limit=35)
+        candles = fetch_klines(sym, base_url, interval=_kl, limit=55)
         if len(candles) < 15:
             _rj("st_no_klines"); continue
 
@@ -1886,25 +1886,37 @@ def scan_supertrend(all_t):
         if not trend[-1]:
             _rj("st_bearish"); continue
 
-        # Detect flip: bearish→bullish within last 6 candles (6h window)
-        # trend[-1]=True + one of previous 6 candles was bearish
-        # Wide window: BIO/ORDI flip 3-5h before optimal volume entry
-        flip_ago = None
-        for back in range(1, 7):
-            if len(trend) > back and not trend[-(back + 1)]:
-                flip_ago = back
-                break
-        if flip_ago is None:
-            _rj("st_no_flip"); continue   # been bullish >6h already
-
-        # Volume confirmation: current candle > 1.3× 10-candle average
+        # Volume + move: compute early so trend_accel can use them
         try:
-            vol_now = float(candles[-1][5])
-            vol_avg = sum(float(c[5]) for c in candles[-11:-1]) / 10
+            vol_now   = float(candles[-1][5])
+            vol_avg   = sum(float(c[5]) for c in candles[-11:-1]) / 10
             vol_ratio = vol_now / vol_avg if vol_avg > 0 else 1.0
         except Exception:
             vol_ratio = 1.0
-        if vol_ratio < 1.3:
+        try:
+            _move_1h = (float(candles[-1][4]) - float(candles[-1][1])) / float(candles[-1][1]) * 100
+        except Exception:
+            _move_1h = change
+
+        # Detect flip: bearish→bullish within last 12 candles (12h window)
+        # trend[-1]=True + one of previous 12 candles was bearish
+        # Extended from 6h: catches ORDI/WAL/SAGA type that flip 7-12h before peak
+        flip_ago = None
+        for back in range(1, 13):
+            if len(trend) > back and not trend[-(back + 1)]:
+                flip_ago = back
+                break
+
+        # Trend acceleration mode: coin bullish >12h but current candle surging
+        # Catches ORDI +219% / WAL +56% extended trends that are still in momentum
+        # Requires strong volume (≥2.5x avg) + real price move (≥2.0%) this candle
+        trend_accel = (flip_ago is None and vol_ratio >= 2.5 and _move_1h >= 2.0)
+
+        if flip_ago is None and not trend_accel:
+            _rj("st_no_flip"); continue   # been bullish >12h with no acceleration
+
+        # Volume confirmation: current candle > 1.2× 10-candle average (slightly relaxed)
+        if vol_ratio < 1.2:
             _rj("st_low_vol"); continue
 
         # Net flow — 60-min window (relaxed floor vs spike scanner)
@@ -1934,13 +1946,8 @@ def scan_supertrend(all_t):
         # ── Build signal (full format via build_signal) ───────
         _, badge     = _register_confirm(sym, "supertrend")
         ob_lbl       = "🟢 Buyers" if ob_spot > 0.58 else ("🔴 Sellers" if ob_spot < 0.46 else "⚪ Balanced")
-        _flip_txt    = {1:"1h ago",2:"2h ago",3:"3h ago",4:"4h ago",5:"5h ago",6:"6h ago"}.get(flip_ago,"Recent")
+        _flip_txt    = f"{flip_ago}h ago" if flip_ago else "🚀 Acceleration"
         _net_str     = f"+${net/1000:.1f}K" if net < 1_000_000 else f"+${net/1_000_000:.2f}M"
-        # 1h candle move: (close - open) / open * 100
-        try:
-            _move_1h = (float(candles[-1][4]) - float(candles[-1][1])) / float(candles[-1][1]) * 100
-        except Exception:
-            _move_1h = change
 
         msg = build_signal(
             sym, price, change, buy_v, sell_v,
