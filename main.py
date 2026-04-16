@@ -675,7 +675,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
                  high24=0.0, low24=0.0, badge="🔔1",
                  funding_label="Spot", ob_label="⚪ Balanced", ob_pct=50,
                  score=0.0, moonshot=False, momentum=False, vol_explosion=False,
-                 interval="1h", is_flash=False):
+                 interval="1h", is_flash=False, signal_type=None):
     global signal_count
     signal_count += 1
 
@@ -724,10 +724,12 @@ def build_signal(sym, price, change, buy_v, sell_v,
 
     _tf        = "1m" if interval == "1m" else "1h"
     _flash_tag = "\n⚡ *FLASH PUMP* — Act in seconds or skip\n" if is_flash else ""
+    _type_line = f"📈 *{signal_type}*\n" if signal_type else ""
 
     return (
         f"{'━' * 20}\n"
         f"💀 *MAFIO SNIPER* 📡\n"
+        f"{_type_line}"
         f"{_flash_tag}"
         f"\n"
         f"🆕 *#{base}* 💀 · Signal #{signal_count} {badge}\n"
@@ -1020,15 +1022,18 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
 
     sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
     keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
-    # reply_to: links back to original signal in private chats (groups use inline button)
     _reply_to  = sig_msg_id if sig_msg_id and not _sig_link(sig_msg_id) else None
     send_ex(
+        f"{'━' * 20}\n"
+        f"💀 *MAFIO SNIPER* 📡\n"
+        f"\n"
         f"{icon} {title}\n"
         f"📊 Max gain:   +{gain:.2f}%\n"
         f"💰 Price now:  ${_fp(now_price)}\n"
         f"🏁 Entry:      ${_fp(entry)}\n"
         f"⏱ Achieved in: {_tstr(elapsed)}\n"
-        f"{ex_icon} {exchange}",
+        f"{ex_icon} {exchange}\n"
+        f"{'━' * 20}",
         keyboard,
         reply_to_msg_id=_reply_to
     )
@@ -1050,6 +1055,9 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
     keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
     _reply_to  = sig_msg_id if sig_msg_id and not _sig_link(sig_msg_id) else None
     send_ex(
+        f"{'━' * 20}\n"
+        f"💀 *MAFIO SNIPER* 📡\n"
+        f"\n"
         f"⚠️ *REVERSAL WARNING* ⚠️\n"
         f"*#{base}USDT* — {tag} detected\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -1059,7 +1067,8 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
         f"🏁 Entry:       ${_fp(entry)}\n"
         f"⏱ Time in:      {_tstr(elapsed)}\n"
         f"💡 Consider exiting — price fell 3%+ from peak\n"
-        f"{ex_icon} {exchange}",
+        f"{ex_icon} {exchange}\n"
+        f"{'━' * 20}",
         keyboard,
         reply_to_msg_id=_reply_to
     )
@@ -1902,25 +1911,28 @@ def scan_supertrend(all_t):
         if now_ts - _signal_dedup.get(sym, 0) < 60:
             continue
 
-        # ── Build signal ──────────────────────────────────────
-        _, badge   = _register_confirm(sym, "supertrend")
-        ob_lbl     = "🟢 Buyers" if ob_spot > 0.58 else ("🔴 Sellers" if ob_spot < 0.46 else "⚪ Balanced")
-        _ex_flag   = "🟡 Binance" if exchange == "Binance" else "🟠 MEXC"
-        _flip_txt  = {1: "1h ago", 2: "2h ago", 3: "3h ago", 4: "4h ago", 5: "5h ago", 6: "6h ago"}.get(flip_ago, "Recent")
-        _net_str   = f"+${net/1000:.1f}K" if net < 1_000_000 else f"+${net/1_000_000:.2f}M"
-        _vol_str   = f"{vol_ratio:.1f}x"
+        # ── Build signal (full format via build_signal) ───────
+        _, badge     = _register_confirm(sym, "supertrend")
+        ob_lbl       = "🟢 Buyers" if ob_spot > 0.58 else ("🔴 Sellers" if ob_spot < 0.46 else "⚪ Balanced")
+        _flip_txt    = {1:"1h ago",2:"2h ago",3:"3h ago",4:"4h ago",5:"5h ago",6:"6h ago"}.get(flip_ago,"Recent")
+        _net_str     = f"+${net/1000:.1f}K" if net < 1_000_000 else f"+${net/1_000_000:.2f}M"
+        # 1h candle move: (close - open) / open * 100
+        try:
+            _move_1h = (float(candles[-1][4]) - float(candles[-1][1])) / float(candles[-1][1]) * 100
+        except Exception:
+            _move_1h = change
 
-        msg = (
-            f"📈 *SUPERTREND BREAKOUT* 📈 {tier['name']} {badge}\n"
-            f"*#{sym[:-4]}* | {_ex_flag}\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"💰 Price: `${_fp(price)}`  📈 `{change:+.2f}%`\n"
-            f"🟢 Supertrend(10,3) Bullish flip — {_flip_txt}\n"
-            f"⏰ Candle vol: `{_vol_str}` above avg\n"
-            f"💵 Net Flow (1h): `{_net_str}`\n"
-            f"📊 OB: `{int(ob_spot*100)}%` {ob_lbl}\n"
-            f"⚡ Score: `{score:.1f}/10`\n"
-            f"📉 24h: H `${_fp(ticker['high24'])}`  L `${_fp(ticker['low24'])}`"
+        msg = build_signal(
+            sym, price, change, buy_v, sell_v,
+            spike=vol_ratio, move=_move_1h,
+            exchange=exchange, tier_name=tier["name"],
+            ema_bull=price_above_ema20,
+            high24=ticker["high24"], low24=ticker["low24"],
+            badge=badge,
+            funding_label=f"Supertrend(10,3) Bullish — {_flip_txt}",
+            ob_label=ob_lbl, ob_pct=int(ob_spot * 100),
+            score=score, interval="1h",
+            signal_type="SUPERTREND BREAKOUT 📈",
         )
 
         keyboard = _trade_keyboard(sym, exchange)
