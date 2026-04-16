@@ -1948,12 +1948,15 @@ def scan_supertrend(all_t):
         ob_lbl       = "🟢 Buyers" if ob_spot > 0.58 else ("🔴 Sellers" if ob_spot < 0.46 else "⚪ Balanced")
         _flip_txt    = f"{flip_ago}h ago" if flip_ago else "🚀 Acceleration"
         _net_str     = f"+${net/1000:.1f}K" if net < 1_000_000 else f"+${net/1_000_000:.2f}M"
+        _closes_ema  = [float(c[4]) for c in candles]
+        _ema20       = _calc_ema(_closes_ema, 20)
+        _ema_bull    = price >= _ema20
 
         msg = build_signal(
             sym, price, change, buy_v, sell_v,
             spike=vol_ratio, move=_move_1h,
             exchange=exchange, tier_name=tier["name"],
-            ema_bull=price_above_ema20,
+            ema_bull=_ema_bull,
             high24=ticker["high24"], low24=ticker["low24"],
             badge=badge,
             funding_label=f"Supertrend(10,3) Bullish — {_flip_txt}",
