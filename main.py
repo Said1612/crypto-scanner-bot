@@ -1638,6 +1638,20 @@ def should_signal(tier_name: str, bias: int, exchange: str = "MEXC") -> bool:
     return bias > -40
 
 
+def _is_late_entry(price, high_24h, low_24h):
+    # type: (float, float, float) -> bool
+    """
+    True if price is in the top 8% of the 24h range (≥92% position).
+    Prevents SIGNUSDT/ONTUSDT-type signals that fire when the move is already done.
+    Threshold: 0.92 — only blocks coins literally at the top of their daily range.
+    """
+    rng = high_24h - low_24h
+    if rng <= 0:
+        return False
+    pos = (price - low_24h) / rng
+    return pos >= 0.92
+
+
 def _register_confirm(sym, scanner_name):
     # type: (str, str) -> tuple
     """
@@ -1841,10 +1855,10 @@ def scan_supertrend(all_t):
         if change == 0.0 and vol_24h < 1_000_000:
             _rj("st_frozen"); continue
 
-        # Skip absolute top of range (late entry)
+        # Skip absolute top of range (late entry) — uses shared 0.92 threshold
         rng24 = ticker["high24"] - ticker["low24"]
         pos24 = (price - ticker["low24"]) / rng24 if rng24 > 0 else 0.5
-        if pos24 > 0.90:
+        if _is_late_entry(price, ticker["high24"], ticker["low24"]):
             _rj("st_top"); continue
 
         # Market bias gate — skip micro-caps in strong bear
