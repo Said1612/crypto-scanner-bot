@@ -556,11 +556,12 @@ def clear_bot_commands():
     except Exception as e:
         log.debug("clear_bot_commands: %s", e)
 
-def send_ex(text, reply_markup=None):
+def send_ex(text, reply_markup=None, reply_to_msg_id=None):
     """
     Send to all configured chats.
     Returns (ok: bool, first_msg_id: int).
-    reply_markup: Telegram inline_keyboard dict (optional).
+    reply_markup:    Telegram inline_keyboard dict (optional).
+    reply_to_msg_id: reply to a specific message in the first chat (private chat link).
     On Markdown 400 error: auto-retries as plain text (no parse_mode).
     """
     if not TELEGRAM_TOKEN:
@@ -572,6 +573,9 @@ def send_ex(text, reply_markup=None):
             payload = {"chat_id": cid, "text": text, "parse_mode": "Markdown"}
             if reply_markup:
                 payload["reply_markup"] = reply_markup
+            # reply_to: only for first chat (where sig_msg_id was originally stored)
+            if reply_to_msg_id and not first_msg_id:
+                payload["reply_to_message_id"] = reply_to_msg_id
             r = S.post(f"{_TG}/sendMessage", json=payload, timeout=10)
             # 400 = usually bad Markdown (unescaped _ * ` [ chars)
             # Fallback: retry as plain text so the message is never lost
@@ -1016,6 +1020,8 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
 
     sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
     keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
+    # reply_to: links back to original signal in private chats (groups use inline button)
+    _reply_to  = sig_msg_id if sig_msg_id and not _sig_link(sig_msg_id) else None
     send_ex(
         f"{icon} {title}\n"
         f"📊 Max gain:   +{gain:.2f}%\n"
@@ -1023,7 +1029,8 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
         f"🏁 Entry:      ${_fp(entry)}\n"
         f"⏱ Achieved in: {_tstr(elapsed)}\n"
         f"{ex_icon} {exchange}",
-        keyboard
+        keyboard,
+        reply_to_msg_id=_reply_to
     )
     log.info("MS %-14s +%d%% max=+%.2f%% in %s [%s]",
              sym, ms, gain, _tstr(elapsed), exchange)
@@ -1041,6 +1048,7 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
     tag     = "⚡ Flash pump" if is_flash else "Reversal"
     sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
     keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
+    _reply_to  = sig_msg_id if sig_msg_id and not _sig_link(sig_msg_id) else None
     send_ex(
         f"⚠️ *REVERSAL WARNING* ⚠️\n"
         f"*#{base}USDT* — {tag} detected\n"
@@ -1052,7 +1060,8 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
         f"⏱ Time in:      {_tstr(elapsed)}\n"
         f"💡 Consider exiting — price fell 3%+ from peak\n"
         f"{ex_icon} {exchange}",
-        keyboard
+        keyboard,
+        reply_to_msg_id=_reply_to
     )
     log.info("REVERSAL %-12s peak=+%.1f%% now=%+.2f%% flash=%s in %s [%s]",
              sym, peak, gain, is_flash, _tstr(elapsed), exchange)
@@ -1895,9 +1904,9 @@ def scan_supertrend(all_t):
 
         # ── Build signal ──────────────────────────────────────
         _, badge   = _register_confirm(sym, "supertrend")
-        ob_lbl     = "🟢 مشترون" if ob_spot > 0.58 else ("🔴 بائعون" if ob_spot < 0.46 else "⚪ متوازن")
+        ob_lbl     = "🟢 Buyers" if ob_spot > 0.58 else ("🔴 Sellers" if ob_spot < 0.46 else "⚪ Balanced")
         _ex_flag   = "🟡 Binance" if exchange == "Binance" else "🟠 MEXC"
-        _flip_txt  = {1: "آخر شمعة", 2: "منذ 2h", 3: "منذ 3h"}.get(flip_ago, "حديث")
+        _flip_txt  = {1: "1h ago", 2: "2h ago", 3: "3h ago", 4: "4h ago", 5: "5h ago", 6: "6h ago"}.get(flip_ago, "Recent")
         _net_str   = f"+${net/1000:.1f}K" if net < 1_000_000 else f"+${net/1_000_000:.2f}M"
         _vol_str   = f"{vol_ratio:.1f}x"
 
@@ -1905,9 +1914,9 @@ def scan_supertrend(all_t):
             f"📈 *SUPERTREND BREAKOUT* 📈 {tier['name']} {badge}\n"
             f"*#{sym[:-4]}* | {_ex_flag}\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"💰 السعر: `${_fp(price)}`  📈 `{change:+.2f}%`\n"
-            f"🟢 Supertrend(10,3) تحول صاعد — {_flip_txt}\n"
-            f"⏰ حجم الشمعة: `{_vol_str}` فوق المتوسط\n"
+            f"💰 Price: `${_fp(price)}`  📈 `{change:+.2f}%`\n"
+            f"🟢 Supertrend(10,3) Bullish flip — {_flip_txt}\n"
+            f"⏰ Candle vol: `{_vol_str}` above avg\n"
             f"💵 Net Flow (1h): `{_net_str}`\n"
             f"📊 OB: `{int(ob_spot*100)}%` {ob_lbl}\n"
             f"⚡ Score: `{score:.1f}/10`\n"
