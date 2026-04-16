@@ -1401,6 +1401,7 @@ def _check(sym, ticker, interval):
     # MBG pattern: 94% bids yet price still drops = institutions SELLING into buy wall
     # "Liquidity absorption": retail fills buy orders, smart money offloads at those prices
     # Healthy breakout: 55-82% bids + rising candles | Trap: >88% bids + declining candles
+    ema_bull = price_above_ema20   # True = price above EMA20 on scan interval
     if ob_spot > 0.88 and not is_moonshot and not funding_bullish:
         # Check last 4 closes: is price lower than 3 candles ago?
         _lc = [float(c[4]) for c in candles[-5:]]
@@ -1416,8 +1417,6 @@ def _check(sym, ticker, interval):
     # Funding bearish block — any negative funding = shorts winning = avoid
     if funding_rate is not None and funding_rate < -0.02:
         _rej("bearish_funding"); return
-
-    ema_bull = price_above_ema20   # True = price above EMA20 on scan interval
 
     # Flash pump detection: 1m candle with spike≥8x AND move≥3% = explosive 1-minute burst
     # CATI/ALCX pattern — reverses very fast, needs tighter exit threshold (4% not 5%)
