@@ -1419,6 +1419,15 @@ def _check(sym, ticker, interval):
             log.debug("BEAR_BIDS skip %s ob=%.0f%% bias=%d ema_bull=False", sym, ob_spot*100, market_bias)
             _rej("bear_bids"); return
 
+    # ── Fake Wall filter ─────────────────────────────────────────────────
+    # PHY pattern: OB=90% bids + net=$4.6K = artificial buy wall with no real flow
+    # Thin coins (MEXC micro-caps) use fake walls to attract buyers while smart money dumps
+    # Real breakouts with high OB have STRONG net flow (WOTAMALAILIAO: OB=46% + net=$59K)
+    # Rule: OB > 85% AND net < 3× net_min = fake wall, not genuine demand
+    if ob_spot > 0.85 and net < net_min * 3 and not is_moonshot and not funding_bullish:
+        log.debug("FAKE_WALL skip %s ob=%.0f%% net=%s net_min=%s", sym, ob_spot*100, _fv(net), _fv(net_min))
+        _rej("fake_wall"); return
+
     # Funding bearish block — any negative funding = shorts winning = avoid
     if funding_rate is not None and funding_rate < -0.02:
         _rej("bearish_funding"); return
