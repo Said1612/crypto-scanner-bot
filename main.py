@@ -1381,9 +1381,14 @@ def _check(sym, ticker, interval):
         _rej("noise_net"); return
 
     # MOONSHOT override: whale accumulation bypasses soft filters
+    _low_price_moon = (
+        price < 0.25 and spike >= 10.0 and
+        net > 20_000 and pos24 < 0.50 and ob_spot >= 0.55
+    )
     is_moonshot = (
         (net > 500_000 and pos24 < 0.60) or   # Whale: $500K+ net near bottom
-        (pos24 < 0.10 and net > 60_000)        # Bottom sniper: <10% pos + strong flow
+        (pos24 < 0.10 and net > 60_000) or     # Bottom sniper: <10% pos + strong flow
+        _low_price_moon                         # Low-price pump: HIGH/ALICE/PORTAL type
     )
 
     # Momentum Bypass: smart money early entry — MEXC threshold 5x (more sensitive)
