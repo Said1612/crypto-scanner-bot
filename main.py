@@ -53,7 +53,9 @@ REPORT_HOUR      = int(os.getenv("REPORT_HOUR", "23"))  # UTC hour — Morocco U
 
 MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
                125, 150, 175, 200, 250, 300, 400, 500]
-TRACK_HOURS = 24
+TRACK_HOURS      = 24
+SIGNAL_TIMEOUT_H = 8      # expire signal if no +5% within 8h (weak/slow signals)
+SIGNAL_SL_PCT    = -5.0   # stop-loss: exit tracking if -5% below entry
 
 STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM",
                   "XUSD","RLUSD","BFUSD","U"}   # v15.3: added XUSD/RLUSD/BFUSD/U (fake moonshots via stablecoin volume)
@@ -757,50 +759,69 @@ def build_signal(sym, price, change, buy_v, sell_v,
 
 def check_milestones(all_t):
     global daily_results
-    now, expired = time.time(), []
+    now     = time.time()
+    expired = []   # list of (sym, reason)
+
     for sym, info in list(tracking.items()):
-        if now - info["t0"] > TRACK_HOURS * 3600:
-            expired.append(sym); continue
+        elapsed = now - info["t0"]
+
+        # ── Expiry checks (no API needed) ────────────────────────────────
+        # 1. Hard limit: 24h max tracking window
+        if elapsed > TRACK_HOURS * 3600:
+            expired.append((sym, "expired")); continue
+
         t = all_t.get(sym)
         if not t: continue
         gain = (t["price"] - info["entry"]) / info["entry"] * 100.0
         if gain > info.get("max", 0.0):
             info["max"] = gain
-        # Find all unnotified milestones reached — send only the highest
+
+        # 2. Stop-loss: -5% below entry → exit immediately + notify once
+        if gain <= SIGNAL_SL_PCT and not info.get("sl_alerted"):
+            info["sl_alerted"] = True
+            _fire_stoploss(sym, gain, t["price"], info["entry"],
+                           int(elapsed), info["exchange"])
+            expired.append((sym, "stoploss")); continue
+
+        # 3. Timeout: 8h with no +5% = slow/weak signal → expire silently
+        if elapsed > SIGNAL_TIMEOUT_H * 3600 and info.get("max", 0.0) < 5.0:
+            expired.append((sym, "timeout")); continue
+
+        # ── Milestone alerts ─────────────────────────────────────────────
         pending = [ms for ms in MILESTONES if ms not in info["hit"] and gain >= ms]
         if pending:
             for ms in pending:
                 info["hit"].add(ms)
             _fire_ms(sym, pending[-1], gain, t["price"], info["entry"],
-                     int(now - info["t0"]), info["exchange"])
+                     int(elapsed), info["exchange"])
+
         # ── Peak Reversal Alert ───────────────────────────────────────────
-        # 3% unified drop threshold (was 4% flash / 5% normal — tightened per v15.3 results)
-        # EVAA +18.6% peak: fires at +15.6% | LIGHT +29.36%: fires at +26.36%
-        # Catches reversal sooner → more profit locked before dump
-        peak = info.get("max", 0.0)
-        _rev_min_peak = 6.0 if info.get("is_flash") else 8.0   # trigger sooner for flash
-        _rev_drop     = 3.0   # 3% from peak — unified (was 4% flash / 5% normal)
+        peak          = info.get("max", 0.0)
+        _rev_min_peak = 6.0 if info.get("is_flash") else 8.0
+        _rev_drop     = 3.0
         if peak >= _rev_min_peak and not info.get("rev_alerted"):
             peak_price   = info["entry"] * (1 + peak / 100)
             drop_from_pk = (peak_price - t["price"]) / peak_price * 100
             if drop_from_pk >= _rev_drop:
                 info["rev_alerted"] = True
                 _fire_reversal(sym, gain, peak, t["price"], info["entry"],
-                               int(now - info["t0"]), info["exchange"],
+                               int(elapsed), info["exchange"],
                                is_flash=info.get("is_flash", False))
-    for s in expired:
-        info = tracking.pop(s, None)
+
+    for sym, reason in expired:
+        info = tracking.pop(sym, None)
         if info:
             daily_results.append({
-                "sym":      s,
+                "sym":      sym,
                 "entry":    info["entry"],
                 "max":      info.get("max", 0.0),
                 "elapsed":  int(now - info["t0"]),
                 "success":  info.get("max", 0.0) >= 5.0,
+                "reason":   reason,
                 "exchange": info.get("exchange", "MEXC"),
                 "ts":       int(now),
             })
-            save_state()   # persist immediately so restart won't lose it
+            save_state()
 
 def _get_category(sym):
     """Return (emoji, name) category for a symbol."""
@@ -1072,6 +1093,31 @@ def _fire_reversal(sym, gain, peak, now_price, entry, elapsed, exchange, is_flas
     )
     log.info("REVERSAL %-12s peak=+%.1f%% now=%+.2f%% flash=%s in %s [%s]",
              sym, peak, gain, is_flash, _tstr(elapsed), exchange)
+
+
+def _fire_stoploss(sym, gain, now_price, entry, elapsed, exchange):
+    base    = sym[:-4]
+    ex_icon = "🟡" if exchange == "Binance" else "🟠"
+    sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
+    keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
+    _reply_to  = sig_msg_id if sig_msg_id and not _sig_link(sig_msg_id) else None
+    send_ex(
+        f"{'━' * 20}\n"
+        f"💀 *MAFIO SNIPER* 📡\n"
+        f"\n"
+        f"🛑 *STOP-LOSS* — *#{base}USDT*\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"📉 Loss:        {gain:+.2f}%\n"
+        f"💰 Price now:   ${_fp(now_price)}\n"
+        f"🏁 Entry:       ${_fp(entry)}\n"
+        f"⏱ Time in:      {_tstr(elapsed)}\n"
+        f"💡 Signal closed — price fell {SIGNAL_SL_PCT:.0f}%+ from entry\n"
+        f"{ex_icon} {exchange}\n"
+        f"{'━' * 20}",
+        keyboard,
+        reply_to_msg_id=_reply_to
+    )
+    log.info("SL %-14s gain=%.2f%% in %s [%s]", sym, gain, _tstr(elapsed), exchange)
 
 
 # ══════════════════════════════════════════════════════
