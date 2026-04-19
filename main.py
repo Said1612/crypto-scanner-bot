@@ -1358,6 +1358,12 @@ def _check(sym, ticker, interval):
     if pos24 > ctx["pos_limit"]:
         _rej("high_pos"); return
 
+    # BTC correlation filter: in declining market, coin must show clear strength
+    # ONDO +1.44% / IN +0.75% while BTC dropping = correlated = no real edge
+    # Only coins fighting BTC decline (move >= 3%) are worth signaling in bear
+    if market_bias <= -20 and move < 3.0 and not is_moonshot:
+        _rej("btc_correlated"); return
+
     # Weak top filter: high in range + weak ratio + no momentum = false signal
     # Binance: lower threshold (1.0%) — move_min already 1.0% for Binance
     # MEXC: 1.5% threshold (original)
