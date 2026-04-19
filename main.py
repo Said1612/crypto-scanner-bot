@@ -1428,6 +1428,7 @@ def _check(sym, ticker, interval):
         log.debug("MOMENTUM_BYPASS %s ratio=%.1fx net=%s pos=%.0f%%",
                   sym, ratio, _fv(net), pos24 * 100)
     elif volume_explosion:
+        if ratio < 2.0: _rej("vol_exp_low_ratio"); return   # CAW 1.4x / ALPH 1.5x
         log.debug("VOL_EXPLOSION %s spike=%.1fx net=%s pos=%.0f%%",
                   sym, spike, _fv(net), pos24 * 100)
     else:
@@ -1438,7 +1439,7 @@ def _check(sym, ticker, interval):
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
     # Absorption bypass: low bids forgiven when net flow is overwhelming (like "4" token +30%)
     absorption = (net >= net_min * 3 and ob_spot >= 0.45)
-    if ob_spot < 0.46 and not absorption and not is_moonshot and not momentum_bypass and not volume_explosion:
+    if ob_spot < 0.46 and not absorption and not is_moonshot and not momentum_bypass:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         if ticker.get("futures_only"):
