@@ -1139,9 +1139,11 @@ def _calc_ema(closes, period):
 def _check(sym, ticker, interval):
     now      = time.time()
 
-    # ── Dedup: prevent double-signal within 60s (protects against fast-scan retrigger) ──
-    if now - _signal_dedup.get(sym, 0) < 60:
-        return   # silent — not a filter reject, just rate-limit protection
+    # ── Dedup: prevent re-signal for coin already in tracking or within 2h ──
+    if sym in tracking:
+        return   # already tracking this coin — no duplicate signal
+    if now - _signal_dedup.get(sym, 0) < 7200:
+        return   # 2h cooldown after any signal
 
     price    = ticker["price"]
     vol_24h  = ticker["vol"]
@@ -1413,6 +1415,12 @@ def _check(sym, ticker, interval):
     _va_min = 0.5 if interval == "1m" else (1.0 if interval == "5m" else 1.5)
     if spike >= 20.0 and move < _va_min and not is_moonshot:
         _rej("vol_absorption"); return
+
+    # Post-peak distribution: ARTX pattern — high volume spike after peak, price already fell
+    # spike>=15x + pos24>50% + price>5% below 24h high = dump/distribution, not accumulation
+    if (spike >= 15.0 and pos24 > 0.50
+            and ticker["high24"] > 0 and price < ticker["high24"] * 0.95):
+        _rej("post_peak_dist"); return
 
     if is_moonshot:
         if ratio < 1.5: _rej("low_ratio"); return
