@@ -1555,11 +1555,19 @@ def _check(sym, ticker, interval):
         log.debug("BEAR_BIDS_PENALTY %s bias=%d ob=%.0f%% -%.1f → score=%.1f",
                   sym, market_bias, ob_spot * 100, _bear_pen, score)
 
-    # Binance: raised 2.0 → 3.5 — CAKE(3.8 net=$68) passed at 2.0 despite noise_net
-    # now blocked by noise_net filter above, but 3.5 adds an extra quality gate
-    _score_floor = 3.5 if exchange == "Binance" else 4.0
+    # Score floor adapts to market danger — tighter in bear to block weak signals
+    if market_bias <= -60:        # Strong Bear: only high-conviction signals
+        _score_floor = 6.0
+    elif market_bias <= -25:      # Bear: raise bar significantly
+        _score_floor = 5.5
+    else:                         # Neutral / Bull: standard floor
+        _score_floor = 3.5 if exchange == "Binance" else 4.0
     if score < _score_floor:
         _rej("low_score"); return
+
+    # Block VOLUME EXPLOSION in bear market — spike noise dominates, too many false signals
+    if volume_explosion and market_bias <= -25 and not is_moonshot:
+        _rej("vol_exp_bear"); return
 
     # Fire
     msg = build_signal(sym, price, change, buy_v, sell_v,
