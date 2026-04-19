@@ -2015,11 +2015,27 @@ def scan_supertrend(all_t):
         if net < _net_floor:
             _rj("st_low_net"); continue
 
+        # Ratio: buyers must meaningfully outnumber sellers
+        # CL (1.2x) / AR (1.4x) = almost 1:1 = no conviction
+        ratio_st = buy_v / sell_v if sell_v > 0 else 0.0
+        if ratio_st < 1.5:
+            _rj("st_low_ratio"); continue
+
+        # Position guard: block near-top entries
+        # BZ (90%) / AR (88%) = price already at the top of 24h range
+        if pos24 > 0.85:
+            _rj("st_high_pos"); continue
+
+        # Stale flip + high position = late entry into old trend
+        # GRIFFAIN: flip 8h ago + 79% position = trend already priced in
+        if flip_ago is not None and flip_ago > 5 and pos24 > 0.70:
+            _rj("st_stale_high"); continue
+
         # Order book: block suspicious distribution (ob > 83% = smart money selling into bids)
         # STABLE had 86% ob but no move = classic distribution. 88% triggers bull_trap in _check
         # but supertrend needs earlier block since it has no bull_trap filter
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
-        if ob_spot < 0.44:
+        if ob_spot < 0.50:
             _rj("st_ob_sellers"); continue
         if ob_spot > 0.83:
             _rj("st_high_ob"); continue   # suspicious distribution pattern
@@ -2031,8 +2047,10 @@ def scan_supertrend(all_t):
         if score < 5.0:
             _rj("st_low_score"); continue
 
-        # Dedup: don't double-fire same coin within 60s
-        if now_ts - _signal_dedup.get(sym, 0) < 60:
+        # Dedup: don't re-signal if already tracking or within 2h
+        if sym in tracking:
+            continue
+        if now_ts - _signal_dedup.get(sym, 0) < 7200:
             continue
 
         # ── Build signal (full format via build_signal) ───────
