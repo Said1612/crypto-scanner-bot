@@ -1437,9 +1437,12 @@ def _check(sym, ticker, interval):
 
     # ── Step 3: Order book imbalance (spot 70% + futures 30%) ────────────
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
-    # Absorption bypass: low bids forgiven when net flow is overwhelming (like "4" token +30%)
+    # ob_sellers threshold: buyers must outnumber sellers
+    # Bear market raises bar further — need clear buyer dominance in dangerous conditions
+    _ob_min_spot = 0.55 if market_bias <= -25 else 0.50
+    # Absorption bypass: overwhelming net flow (3x net_min) forgives borderline OB
     absorption = (net >= net_min * 3 and ob_spot >= 0.45)
-    if ob_spot < 0.46 and not absorption and not is_moonshot and not momentum_bypass:
+    if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         if ticker.get("futures_only"):
