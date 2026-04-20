@@ -2049,7 +2049,8 @@ def scan_supertrend(all_t):
         # STABLE had 86% ob but no move = classic distribution. 88% triggers bull_trap in _check
         # but supertrend needs earlier block since it has no bull_trap filter
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
-        if ob_spot < 0.50:
+        _st_ob_min = 0.58 if market_bias <= -25 else 0.50
+        if ob_spot < _st_ob_min:
             _rj("st_ob_sellers"); continue
         if ob_spot > 0.83:
             _rj("st_high_ob"); continue   # suspicious distribution pattern
