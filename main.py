@@ -1574,9 +1574,17 @@ def _check(sym, ticker, interval):
     if score < _score_floor:
         _rej("low_score"); return
 
-    # Block VOLUME EXPLOSION in bear market — spike noise dominates, too many false signals
-    if volume_explosion and market_bias <= -25 and not is_moonshot:
+    # In bear market: allow volume explosions only if buyers clearly dominate (OB>=55%)
+    # GUN/ORDI/HIGH type: real buying despite BTC decline = valid signal
+    # Weak OB + bear market = noise, block it
+    if volume_explosion and market_bias <= -25 and not is_moonshot and ob_spot < 0.55:
         _rej("vol_exp_bear"); return
+
+    # Bear market fighting bonus: coin rising strongly against BTC decline = lower score floor
+    _fighting_bear = (market_bias <= -20 and move >= 5.0
+                      and net > net_min * 2 and ob_spot >= 0.60)
+    if _fighting_bear and score >= 5.0:
+        _score_floor = min(_score_floor, 5.0)
 
     # Fire
     msg = build_signal(sym, price, change, buy_v, sell_v,
