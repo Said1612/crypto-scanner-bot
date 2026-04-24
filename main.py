@@ -1224,18 +1224,16 @@ def _check(sym, ticker, interval):
         _rej("bias_gate"); return
 
     # ── Distance from 24h low: pre-klines guard (no API call) ────────────
-    # ROLL pattern: distribution wicks caught by wick_distribution filter (post-klines)
-    # far_from_low only blocks coins already deep into pump with NO more room
-    # far_from_low: balanced after live testing
-    # MEXC: Micro=75% catches RAVE(57%)/REDO(66%) without opening to mid-pump noise
-    #       Small/Mid tightened back — in bear market, coins at 55%+ from low already done
-    # Binance: slightly wider (breakouts extend higher)
+    # Only blocks coins that have ALREADY completed a massive pump (>80-90% from daily low).
+    # Lighter guard — pos_limit + late_entry handle true late entries.
+    # MEXC: Micro=120% (micro-caps can 2x and still be early), Large=70%
+    # Binance: slightly wider (liquid large-caps sustain longer trends)
     if ticker["low24"] > 0:
         _rise_pct = (price - ticker["low24"]) / ticker["low24"] * 100
         if exchange == "Binance":
-            _dist_max = {"Micro": 70.0, "Small": 60.0, "Mid": 50.0, "Large": 45.0}.get(tier["name"], 50.0)
+            _dist_max = {"Micro": 130.0, "Small": 100.0, "Mid": 80.0, "Large": 70.0}.get(tier["name"], 80.0)
         else:
-            _dist_max = {"Micro": 75.0, "Small": 55.0, "Mid": 42.0, "Large": 28.0}.get(tier["name"], 42.0)
+            _dist_max = {"Micro": 120.0, "Small": 90.0, "Mid": 75.0, "Large": 60.0}.get(tier["name"], 75.0)
         if _rise_pct > _dist_max:
             _rej("far_from_low"); return
 
@@ -1341,8 +1339,10 @@ def _check(sym, ticker, interval):
     rng24 = ticker["high24"] - ticker["low24"]
     pos24 = (price - ticker["low24"]) / rng24 if rng24 > 0 else 0.5
     ob_quick = fetch_ob_imbalance(sym, base_url, levels=5)
+    # Only block when: extreme spike + price already near top of range + sellers dominating
+    # pos24>0.55 (not 0.35) — real explosions often start at 30-50% of range
     is_pump_dump = (
-        spike > 20.0 and pos24 > 0.35 and ob_quick < 0.60
+        spike > 20.0 and pos24 > 0.55 and ob_quick < 0.50
     )
     if is_pump_dump:
         _rej("pump_dump"); return
@@ -1358,22 +1358,16 @@ def _check(sym, ticker, interval):
     if pos24 > ctx["pos_limit"]:
         _rej("high_pos"); return
 
-    # BTC correlation filter: in declining market, coin must show clear strength
-    # ONDO +1.44% / IN +0.75% while BTC dropping = correlated = no real edge
-    # Only coins fighting BTC decline (move >= 3%) are worth signaling in bear
-    if market_bias <= -20 and move < 3.0 and not is_moonshot:
+    # BTC correlation filter: only in clear bear market, require real strength
+    # Tightened: -30 threshold (was -20) + 2% move (was 3%) — less aggressive
+    if market_bias <= -30 and move < 2.0 and not is_moonshot and not volume_explosion:
         _rej("btc_correlated"); return
 
-    # Weak top filter: high in range + weak ratio + no momentum = false signal
-    # Binance: lower threshold (1.0%) — move_min already 1.0% for Binance
-    # MEXC: 1.5% threshold (original)
-    _weak_move_thr = 1.0 if exchange == "Binance" else 1.5
-    if pos24 > 0.62 and ratio_min > 0 and move < _weak_move_thr:
+    # Weak top filter: very high in range + flat move = exhaustion, not breakout
+    # Raised from 0.62→0.75 to avoid blocking mid-range breakouts
+    _weak_move_thr = 0.8 if exchange == "Binance" else 1.0
+    if pos24 > 0.75 and ratio_min > 0 and move < _weak_move_thr:
         _rej("weak_top"); return
-
-    # Late-entry guard
-    if move > 4.0 and pos24 > ctx["pos_limit"] - 0.05:
-        _rej("late_move"); return
 
     # ── Step 2: Real buy/sell from aggTrades (reuse pre-fetched data) ───
     buy_v, sell_v = _pre_buy, _pre_sell
@@ -1706,19 +1700,19 @@ def get_market_ctx(bias: int) -> dict:
                 "spike_mult": 0.65, "ratio_mult": 0.75, "ob_min": 0.37,
                 "move_min": 0.0,  "late_pct": 0.93}  # Bullish — Sniper Mode
     if bias >= 5:
-        return {"pos_limit": 0.72, "crash_limit": 18.0,
+        return {"pos_limit": 0.78, "crash_limit": 18.0,
                 "spike_mult": 0.80, "ratio_mult": 0.88, "ob_min": 0.38,
                 "move_min": 0.5,  "late_pct": 0.91}  # Mild Bullish
     if bias >= -24:
-        return {"pos_limit": 0.65, "crash_limit": 12.0,
+        return {"pos_limit": 0.75, "crash_limit": 12.0,
                 "spike_mult": 1.00, "ratio_mult": 1.00, "ob_min": 0.40,
-                "move_min": 1.5,  "late_pct": 0.88}  # Neutral
+                "move_min": 1.0,  "late_pct": 0.88}  # Neutral
     if bias >= -60:
-        return {"pos_limit": 0.58, "crash_limit":  8.0,
+        return {"pos_limit": 0.68, "crash_limit":  8.0,
                 "spike_mult": 1.15, "ratio_mult": 1.15, "ob_min": 0.45,
                 "move_min": 2.0,  "late_pct": 0.85}  # Bear
     # Strong Bear
-    return     {"pos_limit": 0.50, "crash_limit":  5.0,
+    return     {"pos_limit": 0.55, "crash_limit":  5.0,
                 "spike_mult": 1.30, "ratio_mult": 1.20, "ob_min": 0.50,
                 "move_min": 2.5,  "late_pct": 0.82}  # Strong Bear: very strict
 
