@@ -1808,11 +1808,13 @@ def mid_scan(all_t):
     Runs every 90s on top 60 by 24h change using 5m klines.
     """
     # Top movers by 24h change — these are building momentum
+    # vol >= 150K: include smaller MEXC coins (TREE/KAT/DU type with tiny volumes)
+    # change <= 70%: match slow_scan MEXC limit (DENT at 50% was previously excluded by 55% cap)
     candidates = sorted(
         [(s, t) for s, t in all_t.items()
-         if t["vol"] >= 500_000 and 2.0 <= t["change"] <= 55.0],
+         if t["vol"] >= 150_000 and 2.0 <= t["change"] <= 70.0],
         key=lambda x: -x[1]["change"]
-    )[:60]
+    )[:80]
     for sym, ticker in candidates:
         _kl = "5m"   # 5m klines: spike shows in 5-10 min, not 60 min
         _check(sym, ticker, _kl)
