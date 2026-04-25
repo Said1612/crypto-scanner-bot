@@ -1182,6 +1182,18 @@ def _check(sym, ticker, interval):
         _rej("max_pump"); return
     if now - alerted.get(sym, 0) < COOLDOWN: _rej("cooldown"); return
 
+    # ── Sector Momentum detection (pre-klines) ────────────────────────────
+    # AXS/APE/ALICE gaming rotation: coins pump gradually over 6h+ as a sector.
+    # Each 1h kline looks "flat" → low_move blocks them. But 24h trend is strong.
+    # Uses rise-from-low instead of pos24 (pos24=1.0 when making new 24h highs).
+    # Requires vol >= $1M to exclude MEXC micro-cap manipulation.
+    _rise_from_low = (price - l24) / l24 * 100 if l24 > 0 else 0
+    _sector_mom_pre = (
+        change >= 15.0 and          # strong 24h trend
+        _rise_from_low < 40.0 and   # not overextended (40% above daily low)
+        vol_24h >= 1_000_000        # meaningful liquidity — no micro-cap wash trading
+    )
+
     # Get tier thresholds based on 24h volume
     tier = get_tier(vol_24h)
     spike_min = tier["spike"]
@@ -1218,7 +1230,7 @@ def _check(sym, ticker, interval):
     else:
         _late_pct = 0.97   # Binance: only block absolute top 3% of 24h range
     rng = ticker["high24"] - ticker["low24"]
-    if rng > 0 and (price - ticker["low24"]) / rng > _late_pct:
+    if rng > 0 and (price - ticker["low24"]) / rng > _late_pct and not _sector_mom_pre:
         _rej("late_entry"); return
 
     # ── Quick vol floor (no API call) ─────────────────────────────────────
@@ -1296,7 +1308,9 @@ def _check(sym, ticker, interval):
     if interval == "1m":
         move_min = min(move_min, 0.5)
 
-    if move < move_min: _rej("low_move"); return
+    # Sector momentum: confirm spike >= 1.5x after klines are available
+    _sector_mom = _sector_mom_pre and spike >= 1.5
+    if move < move_min and not _sector_mom: _rej("low_move"); return
 
     # ── Volume-adjusted ratio: ILV pattern — big spike + lower ratio at breakout start ──
     # High spike (≥5x) = institutional volume → accept lower ratio (early accumulation)
@@ -1366,7 +1380,11 @@ def _check(sym, ticker, interval):
             _rej("post_pump"); return
 
     # Position guard — uses ctx.pos_limit (adaptive)
-    if pos24 > ctx["pos_limit"]:
+    # Sector momentum: use rise_from_low instead of pos24 (pos24=1.0 when at new highs)
+    if _sector_mom:
+        if _rise_from_low > 50.0:   # sector rotation: allow up to 50% above daily low
+            _rej("high_pos"); return
+    elif pos24 > ctx["pos_limit"]:
         _rej("high_pos"); return
 
     # BTC correlation filter: only in clear bear market, require real strength
