@@ -2173,13 +2173,13 @@ def scan_quiet_accum(all_t):
         if rng <= 0:
             continue
         pos24 = (t["price"] - l24) / rng
-        if pos24 > 0.40:
+        if pos24 > 0.35:
             continue
         vol_24h = t["vol"]
-        if vol_24h < 100_000:
+        if vol_24h < 200_000:
             continue
         chg = t["change"]
-        if chg > 15.0 or chg < -40.0:
+        if chg > 12.0 or chg < -35.0:
             continue
         if sym in tracking:
             continue
@@ -2241,12 +2241,12 @@ def scan_quiet_accum(all_t):
                 continue
 
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
-        if ob_spot < 0.53:
+        if ob_spot < 0.56:
             continue
 
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, spike)
-        if score < 4.0:
+        if score < 4.5:
             continue
 
         _, badge = _register_confirm(sym, "accum")
