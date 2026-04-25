@@ -1297,9 +1297,14 @@ def _check(sym, ticker, interval):
     # Low spike (<2x)  = weak momentum     → require stronger ratio confirmation
     if not funding_bullish:
         if spike >= 5.0:
-            ratio_min = max(1.5, ratio_min * 0.55)   # High momentum: volume is the signal
+            ratio_min = max(2.0, ratio_min * 0.55)   # High momentum: floor raised 1.5→2.0 (ARC 1.7x blocked)
         elif spike < 2.0:
             ratio_min = max(ratio_min, 3.5)           # Weak spike: ratio must compensate
+
+    # Binance hard floor: 2.0x minimum regardless of spike/tier
+    # ARC (1.7x) slipped through via high-spike reduction — this blocks it permanently
+    if exchange == "Binance" and not funding_bullish:
+        ratio_min = max(ratio_min, 2.0)
 
     # ── Pre-check real ratio for Super-Ratio Bypass ────────────────────
     _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
