@@ -1387,6 +1387,16 @@ def _check(sym, ticker, interval):
     if net < _abs_net_floor:
         _rej("noise_net"); return
 
+    # ── Wash Trading guard (MEXC only) ────────────────────────────────────
+    # OSHI pattern: 60min flow=$665K / vol_24h=$676K = 98% → entire day in one hour
+    # Real pumps: 1h flow is 5-30% of daily volume (buying builds over time)
+    # Threshold 60%: catches wash trading, allows aggressive real pumps
+    if exchange == "MEXC" and vol_24h > 0:
+        _flow_1h = buy_v + sell_v
+        if _flow_1h / vol_24h > 0.60:
+            log.debug("WASH_TRADE skip %s flow_ratio=%.0f%%", sym, _flow_1h / vol_24h * 100)
+            _rej("wash_trading"); return
+
     # MOONSHOT override: whale accumulation bypasses soft filters
     _low_price_moon = (
         price < 0.25 and spike >= 10.0 and
