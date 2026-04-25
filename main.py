@@ -1382,7 +1382,10 @@ def _check(sym, ticker, interval):
         if _rise_from_low > 50.0:   # sector rotation: allow up to 50% above daily low
             _rej("high_pos"); return
     elif pos24 > ctx["pos_limit"]:
-        _rej("high_pos"); return
+        # BLINKY pattern: very high ratio (≥20x) overrides position limit
+        # pos=86% + ratio=28.7x = genuine momentum, not late-entry trap
+        if _pre_ratio < 20.0:
+            _rej("high_pos"); return
 
     # Weak top filter: very high in range + flat move = exhaustion, not breakout
     # Raised from 0.62→0.75 to avoid blocking mid-range breakouts
@@ -1457,6 +1460,11 @@ def _check(sym, ticker, interval):
             and ticker["high24"] > 0 and price < ticker["high24"] * 0.95):
         _rej("post_peak_dist"); return
 
+    # Position scaling: high-pos entries need strong ratio (BLINKY: pos=86%, ratio=28.7x ✅)
+    # Low ratio at high pos = exhaustion/distribution, not a real breakout
+    if pos24 > 0.70 and not is_moonshot:
+        ratio_min = max(ratio_min, 20.0)
+
     if is_moonshot:
         if ratio < 1.5: _rej("low_ratio"); return
     elif momentum_bypass:
@@ -1472,9 +1480,9 @@ def _check(sym, ticker, interval):
 
     # ── Step 3: Order book imbalance (spot 70% + futures 30%) ────────────
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
-    # ob_sellers threshold: buyers must outnumber sellers
-    # Bear market raises bar further — need clear buyer dominance in dangerous conditions
-    _ob_min_spot = 0.55 if market_bias <= -25 else 0.50
+    # ob_sellers threshold: 60% fixed — all winners had ≥60% bids (REPAI=60%, BLINKY=68%)
+    # BEAT=46% and RIVER=48% were losers — sub-60% bids = no real buyer conviction
+    _ob_min_spot = 0.60
     # Absorption bypass: overwhelming net flow (3x net_min) forgives borderline OB
     absorption = (net >= net_min * 3 and ob_spot >= 0.45)
     if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass:
