@@ -2173,13 +2173,13 @@ def scan_quiet_accum(all_t):
         if rng <= 0:
             continue
         pos24 = (t["price"] - l24) / rng
-        if pos24 > 0.35:
+        if pos24 > 0.40:
             continue
         vol_24h = t["vol"]
-        if vol_24h < 200_000:
+        if vol_24h < 100_000:
             continue
         chg = t["change"]
-        if chg > 12.0 or chg < -35.0:
+        if chg > 15.0 or chg < -40.0:
             continue
         if sym in tracking:
             continue
@@ -2207,7 +2207,9 @@ def scan_quiet_accum(all_t):
             continue
 
         ratio = buy_v / sell_v
-        if ratio < 1.8:
+        # Ultra-low price (DENT/SHIB type): accept 1.6x — flows small in USD
+        _ratio_min = 1.6 if price < 0.001 else 1.8
+        if ratio < _ratio_min:
             continue
 
         net = buy_v - sell_v
@@ -2220,10 +2222,16 @@ def scan_quiet_accum(all_t):
         if spike < 1.5:
             continue
 
-        # Net floor: proportional to coin size
-        _net_floor = max(vol_24h * 0.001, 500.0)
+        # Adaptive net floor by price level — DENT $0.000061 type needs lower floor
         if exchange == "Binance":
-            _net_floor = max(_net_floor, 3_000.0)
+            if price < 0.001:
+                _net_floor = max(vol_24h * 0.001, 500.0)    # DENT/SHIB type
+            elif price < 0.01:
+                _net_floor = max(vol_24h * 0.001, 1_000.0)
+            else:
+                _net_floor = max(vol_24h * 0.001, 3_000.0)
+        else:
+            _net_floor = max(vol_24h * 0.001, 300.0)        # MEXC micro-caps
         if net < _net_floor:
             continue
 
@@ -2233,12 +2241,12 @@ def scan_quiet_accum(all_t):
                 continue
 
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
-        if ob_spot < 0.56:
+        if ob_spot < 0.53:
             continue
 
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, spike)
-        if score < 4.5:
+        if score < 4.0:
             continue
 
         _, badge = _register_confirm(sym, "accum")
