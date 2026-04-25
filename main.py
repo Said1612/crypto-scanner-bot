@@ -169,7 +169,9 @@ last_fast     = 0.0
 last_mid      = 0.0
 last_slow     = 0.0
 last_super    = 0.0
+last_accum    = 0.0
 last_bias_log = 0.0
+ACCUM_SCAN_S  = 300   # every 5 min
 last_report        = 0.0   # last daily report sent (unix ts)
 last_report_date   = ""    # "YYYY-MM-DD" — ensures exactly one report per calendar day
 _last_report_time  = 0.0   # cooldown: prevents duplicate /report within 120s
@@ -2153,11 +2155,172 @@ def scan_supertrend(all_t):
 
 
 # ══════════════════════════════════════════════════════
+#  QUIET ACCUMULATION SCANNER — كاشف التراكم الصامت عند القاع
+#  يرصد الشراء الصامت قبل انطلاق السعر (Wolf Flow HYPER style)
+#  يعمل كل 5 دقائق — يبحث في أسفل 35% من نطاق 24h
+# ══════════════════════════════════════════════════════
+
+def scan_quiet_accum(all_t):
+    """
+    Catches coins being accumulated quietly near their 24h low
+    BEFORE price breaks out — the pattern Wolf Flow used to catch HYPER at $0.1148.
+
+    Conditions:
+      pos24 < 0.35  — price in bottom 35% of 24h range (not yet moved)
+      change: -35% to +12% — not already pumped or crashing
+      vol >= 200K   — real liquidity
+      ratio >= 1.8  — buyers clearly dominate sellers
+      spike >= 1.5x — 1h volume above hourly average
+      ob >= 0.56    — order book favours buyers
+      score >= 4.5  — minimum signal quality
+    """
+    now = time.time()
+
+    candidates = []
+    for sym, t in all_t.items():
+        h24, l24 = t["high24"], t["low24"]
+        rng = h24 - l24
+        if rng <= 0:
+            continue
+        pos24 = (t["price"] - l24) / rng
+        if pos24 > 0.35:
+            continue
+        vol_24h = t["vol"]
+        if vol_24h < 200_000:
+            continue
+        chg = t["change"]
+        if chg > 12.0 or chg < -35.0:
+            continue
+        if sym in tracking:
+            continue
+        if now - _signal_dedup.get(sym, 0) < 7200:
+            continue
+        if now - alerted.get(sym, 0) < COOLDOWN:
+            continue
+        # skip MEXC tokenized stocks
+        price = t["price"]
+        if t["exchange"] == "MEXC" and sym[:-4].endswith("ON") and price > 20:
+            continue
+        candidates.append((sym, pos24, t))
+
+    candidates.sort(key=lambda x: x[1])   # lowest pos24 first (deepest in range = best)
+
+    fired = 0
+    for sym, pos24, t in candidates[:30]:
+        price    = t["price"]
+        vol_24h  = t["vol"]
+        exchange = t["exchange"]
+        base_url = t["base_url"]
+
+        buy_v, sell_v = fetch_agg_trades(sym, base_url, minutes=60)
+        if sell_v <= 0 or (buy_v + sell_v) < 500:
+            continue
+
+        ratio = buy_v / sell_v
+        if ratio < 1.8:
+            continue
+
+        net = buy_v - sell_v
+        if net <= 0:
+            continue
+
+        # Volume spike: 1h traded volume vs expected hourly (vol_24h / 24)
+        avg_1h = vol_24h / 24.0
+        spike  = (buy_v + sell_v) / avg_1h if avg_1h > 0 else 0.0
+        if spike < 1.5:
+            continue
+
+        # Net floor: proportional to coin size
+        _net_floor = max(vol_24h * 0.001, 500.0)
+        if exchange == "Binance":
+            _net_floor = max(_net_floor, 3_000.0)
+        if net < _net_floor:
+            continue
+
+        # MEXC wash trading guard
+        if exchange == "MEXC" and vol_24h > 0:
+            if (buy_v + sell_v) / vol_24h > 0.60:
+                continue
+
+        ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
+        if ob_spot < 0.56:
+            continue
+
+        tier  = get_tier(vol_24h)
+        score = _calc_score(pos24, net, _net_floor, ob_spot, spike)
+        if score < 4.5:
+            continue
+
+        _, badge = _register_confirm(sym, "accum")
+        ob_lbl   = "🟢 Buyers" if ob_spot > 0.58 else "⚪ Balanced"
+        ob_pct   = int(ob_spot * 100)
+        pos_pct  = int(pos24 * 100)
+        ex_icon  = "🟡" if exchange == "Binance" else "🟠"
+
+        if ratio >= 8.0:   int_txt, int_icon = "🔥 High Squeeze Risk", "🟡"
+        elif ratio >= 4.0: int_txt, int_icon = "⚡ Squeeze Risk",       "🟡"
+        elif ratio >= 2.5: int_txt, int_icon = "🟢 Bullish Flow",       "🟢"
+        else:              int_txt, int_icon = "⚪ Neutral",             "⚪"
+
+        global signal_count
+        signal_count += 1
+
+        msg = (
+            f"{'━'*20}\n"
+            f"💀 *MAFIO SNIPER* 📡\n"
+            f"\n"
+            f"🆕 *#{sym[:-4]}* 💀 · Signal #{signal_count} {badge}\n"
+            f"💰 Price: `${_fp(price)}`\n"
+            f"📉 24h Change: `{t['change']:+.2f}%`\n"
+            f"📍 Position: `%{pos_pct} from Bottom` ✅\n"
+            f"\n"
+            f"⚡ Volume: `{spike:.1f}x` above avg\n"
+            f"{int_icon} Interest: {int_txt}\n"
+            f"📊 Ratio: `{ratio:.1f}x` 🔥\n"
+            f"💹 1h Flow:\n"
+            f"  📥 In:  `{_fv(buy_v)}`\n"
+            f"  📤 Out: `{_fv(sell_v)}`\n"
+            f"  ▲ Net: `+{_fv(net)}` ✅\n"
+            f"📗 Order Book: {ob_lbl} `{ob_pct}%` bids\n"
+            f"🎯 🌒 *QUIET ACCUMULATION* · Score: `{score}/10`\n"
+            f"\n"
+            f"{ex_icon} Exchange: `{exchange}`\n"
+            f"🕐 {_ts()} UTC\n"
+            f"{'━'*20}"
+        )
+
+        kb = _trade_keyboard(sym, exchange)
+        ok, sig_msg_id = send_ex(msg, reply_markup=kb)
+        if ok:
+            alerted[sym]          = now
+            _signal_dedup[sym]    = now
+            _alerted_price[sym]   = price
+            tracking[sym] = {
+                "entry":      price,
+                "ts":         now,
+                "msg_id":     sig_msg_id,
+                "exchange":   exchange,
+                "base_url":   base_url,
+                "tier":       tier["name"],
+                "is_flash":   False,
+                "sig_msg_id": sig_msg_id,
+            }
+            save_state()
+            fired += 1
+            log.info("ACCUM %s pos24=%d%% ratio=%.1f spike=%.1fx score=%.1f",
+                     sym, pos_pct, ratio, spike, score)
+        time.sleep(0.1)
+
+    if fired:
+        log.info("scan_quiet_accum: fired=%d", fired)
+
+
+# ══════════════════════════════════════════════════════
 #  MAIN
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow, last_super, last_report, last_report_date
+    global last_fast, last_slow, last_super, last_accum, last_report, last_report_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     register_commands()   # register /report in Telegram menu
@@ -2247,6 +2410,11 @@ def main():
             if now - last_super >= SUPER_SCAN_S:
                 last_super = now
                 scan_supertrend(all_t)
+
+            global last_accum
+            if now - last_accum >= ACCUM_SCAN_S:
+                last_accum = now
+                scan_quiet_accum(all_t)
 
         except KeyboardInterrupt:
             log.info("Stopped."); break
