@@ -571,7 +571,7 @@ def send_ex(text, reply_markup=None, reply_to_msg_id=None):
         print(text); return True, 0
     ok = False
     first_msg_id = 0
-    for cid in filter(None, [CHAT_ID, GROUP_ID]):
+    for cid in list(dict.fromkeys(filter(None, [CHAT_ID, GROUP_ID]))):
         for _attempt in range(3):   # retry up to 3 times on network failure
             try:
                 payload = {"chat_id": cid, "text": text, "parse_mode": "Markdown"}
@@ -2067,7 +2067,7 @@ def scan_supertrend(all_t):
         # Ratio: buyers must meaningfully outnumber sellers
         # CL (1.2x) / AR (1.4x) = almost 1:1 = no conviction
         ratio_st = buy_v / sell_v if sell_v > 0 else 0.0
-        if ratio_st < 1.5:
+        if ratio_st < 1.8:
             _rj("st_low_ratio"); continue
 
         # Position guard: block near-top entries
@@ -2087,14 +2087,14 @@ def scan_supertrend(all_t):
         _st_ob_min = 0.58 if market_bias <= -25 else 0.50
         if ob_spot < _st_ob_min:
             _rj("st_ob_sellers"); continue
-        if ob_spot > 0.83:
+        if ob_spot > 0.79:
             _rj("st_high_ob"); continue   # suspicious distribution pattern
 
         # Score check — raised from 3.5 → 5.0
         # Trend signals with score < 5 are weak (STABLE=5.1 barely passed at 3.5 and didn't move)
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, vol_ratio)
-        if score < 5.0:
+        if score < 5.5:
             _rj("st_low_score"); continue
 
         # Dedup: don't re-signal if already tracking or within 2h
