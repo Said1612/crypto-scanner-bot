@@ -565,35 +565,41 @@ def send_ex(text, reply_markup=None, reply_to_msg_id=None):
     reply_markup:    Telegram inline_keyboard dict (optional).
     reply_to_msg_id: reply to a specific message in the first chat (private chat link).
     On Markdown 400 error: auto-retries as plain text (no parse_mode).
+    On network timeout: retries up to 3 times with 4s delay (OSHI pattern — signal lost due to timeout).
     """
     if not TELEGRAM_TOKEN:
         print(text); return True, 0
     ok = False
     first_msg_id = 0
     for cid in filter(None, [CHAT_ID, GROUP_ID]):
-        try:
-            payload = {"chat_id": cid, "text": text, "parse_mode": "Markdown"}
-            if reply_markup:
-                payload["reply_markup"] = reply_markup
-            # reply_to: only for first chat (where sig_msg_id was originally stored)
-            if reply_to_msg_id and not first_msg_id:
-                payload["reply_to_message_id"] = reply_to_msg_id
-            r = S.post(f"{_TG}/sendMessage", json=payload, timeout=10)
-            # 400 = usually bad Markdown (unescaped _ * ` [ chars)
-            # Fallback: retry as plain text so the message is never lost
-            if r.status_code == 400:
-                log.warning("TG Markdown failed cid=%s — retrying as plain text", cid)
-                payload.pop("parse_mode", None)
+        for _attempt in range(3):   # retry up to 3 times on network failure
+            try:
+                payload = {"chat_id": cid, "text": text, "parse_mode": "Markdown"}
+                if reply_markup:
+                    payload["reply_markup"] = reply_markup
+                # reply_to: only for first chat (where sig_msg_id was originally stored)
+                if reply_to_msg_id and not first_msg_id:
+                    payload["reply_to_message_id"] = reply_to_msg_id
                 r = S.post(f"{_TG}/sendMessage", json=payload, timeout=10)
-            if r.status_code == 200:
-                ok = True
-                if not first_msg_id:
-                    first_msg_id = r.json().get("result", {}).get("message_id", 0)
-            else:
-                log.error("TG send failed cid=%s status=%s body=%s",
-                          cid, r.status_code, r.text[:200])
-        except Exception as e:
-            log.error("TG: %s", e)
+                # 400 = usually bad Markdown (unescaped _ * ` [ chars)
+                # Fallback: retry as plain text so the message is never lost
+                if r.status_code == 400:
+                    log.warning("TG Markdown failed cid=%s — retrying as plain text", cid)
+                    payload.pop("parse_mode", None)
+                    r = S.post(f"{_TG}/sendMessage", json=payload, timeout=10)
+                if r.status_code == 200:
+                    ok = True
+                    if not first_msg_id:
+                        first_msg_id = r.json().get("result", {}).get("message_id", 0)
+                    break   # success — no need to retry
+                else:
+                    log.error("TG send failed cid=%s status=%s body=%s",
+                              cid, r.status_code, r.text[:200])
+                    break   # HTTP error (not a timeout) — no point retrying
+            except Exception as e:
+                log.warning("TG attempt %d/3 failed: %s", _attempt + 1, e)
+                if _attempt < 2:
+                    time.sleep(4)   # wait 4s before retry
     return ok, first_msg_id
 
 def send(text, reply_markup=None):
