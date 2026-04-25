@@ -1405,12 +1405,16 @@ def _check(sym, ticker, interval):
 
     # ── Wash Trading guard (MEXC only) ────────────────────────────────────
     # OSHI pattern: 60min flow=$665K / vol_24h=$676K = 98% → entire day in one hour
-    # Real pumps: 1h flow is 5-30% of daily volume (buying builds over time)
-    # Threshold 60%: catches wash trading, allows aggressive real pumps
+    # Fix: threshold must match the data window:
+    #   1h data  → 60% (original OSHI guard — 1h real buying = max 30% of daily)
+    #   10m data → 90% (REPAI/BLINKY type: genuine explosion = all vol in 10min is ok)
+    # Without this fix, fast_scan BLOCKS real flash pumps (REPAI/BLINKY/NEOS type)
     if exchange == "MEXC" and vol_24h > 0:
-        _flow_1h = buy_v + sell_v
-        if _flow_1h / vol_24h > 0.60:
-            log.debug("WASH_TRADE skip %s flow_ratio=%.0f%%", sym, _flow_1h / vol_24h * 100)
+        _flow_ratio = (buy_v + sell_v) / vol_24h
+        _wash_thr = 0.60 if interval in ("60m", "1h") else 0.90
+        if _flow_ratio > _wash_thr:
+            log.debug("WASH_TRADE skip %s flow_ratio=%.0f%% thr=%.0f%%",
+                      sym, _flow_ratio * 100, _wash_thr * 100)
             _rej("wash_trading"); return
 
     # MOONSHOT override: whale accumulation bypasses soft filters
