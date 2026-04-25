@@ -1319,14 +1319,9 @@ def _check(sym, ticker, interval):
     # Low spike (<2x)  = weak momentum     → require stronger ratio confirmation
     if not funding_bullish:
         if spike >= 5.0:
-            ratio_min = max(2.0, ratio_min * 0.55)   # High momentum: floor raised 1.5→2.0 (ARC 1.7x blocked)
+            ratio_min = max(1.5, ratio_min * 0.55)   # High momentum: allow earlier entry (floor 1.5x)
         elif spike < 2.0:
             ratio_min = max(ratio_min, 3.5)           # Weak spike: ratio must compensate
-
-    # Binance hard floor: 2.0x minimum regardless of spike/tier
-    # ARC (1.7x) slipped through via high-spike reduction — this blocks it permanently
-    if exchange == "Binance" and not funding_bullish:
-        ratio_min = max(ratio_min, 2.0)
 
     # ── Pre-check real ratio for Super-Ratio Bypass ────────────────────
     _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
@@ -1388,11 +1383,6 @@ def _check(sym, ticker, interval):
             _rej("high_pos"); return
     elif pos24 > ctx["pos_limit"]:
         _rej("high_pos"); return
-
-    # BTC correlation filter: only in clear bear market, require real strength
-    # Tightened: -30 threshold (was -20) + 2% move (was 3%) — less aggressive
-    if market_bias <= -30 and move < 2.0 and not is_moonshot and not volume_explosion:
-        _rej("btc_correlated"); return
 
     # Weak top filter: very high in range + flat move = exhaustion, not breakout
     # Raised from 0.62→0.75 to avoid blocking mid-range breakouts
