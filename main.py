@@ -602,6 +602,11 @@ def send_ex(text, reply_markup=None, reply_to_msg_id=None):
                     log.error("TG send failed cid=%s status=%s body=%s",
                               cid, r.status_code, r.text[:200])
                     break   # HTTP error (not a timeout) — no point retrying
+            except requests.exceptions.Timeout:
+                # Timeout ≠ failure — Telegram may have received and delivered the message.
+                # Retrying on timeout = duplicate delivery (confirmed XAUT duplicate root cause).
+                log.warning("TG timeout (attempt %d) — not retrying to avoid duplicate", _attempt + 1)
+                break
             except Exception as e:
                 log.warning("TG attempt %d/3 failed: %s", _attempt + 1, e)
                 if _attempt < 2:
