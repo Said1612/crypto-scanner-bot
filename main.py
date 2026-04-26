@@ -61,7 +61,8 @@ STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB"
                   "XUSD","RLUSD","BFUSD","U"}   # v15.3: added XUSD/RLUSD/BFUSD/U (fake moonshots via stablecoin volume)
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
 # Coins to skip permanently: delisted, suspended, or confirmed manipulation-prone
-BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA"}
+BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA",
+                  "XAUT", "PAXG", "XAGX"}   # Gold/silver commodity tokens — not crypto
 
 # ── Coin Categories — used in daily report Top 10 ──────────────
 COIN_CATEGORIES = {
@@ -573,7 +574,10 @@ def send_ex(text, reply_markup=None, reply_to_msg_id=None):
         print(text); return True, 0
     ok = False
     first_msg_id = 0
-    for cid in list(dict.fromkeys(filter(None, [CHAT_ID, GROUP_ID]))):
+    # If GROUP_ID is set, send only there (owner is a group member — sending to both = duplicate)
+    # Fallback to CHAT_ID when GROUP_ID is not configured
+    _dest = GROUP_ID if GROUP_ID else CHAT_ID
+    for cid in list(dict.fromkeys(filter(None, [_dest]))):
         for _attempt in range(3):   # retry up to 3 times on network failure
             try:
                 payload = {"chat_id": cid, "text": text, "parse_mode": "Markdown"}
