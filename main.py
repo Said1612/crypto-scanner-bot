@@ -1497,7 +1497,7 @@ def _check(sym, ticker, interval):
     _ob_min_spot = 0.60
     # Absorption bypass: overwhelming net flow (3x net_min) forgives borderline OB
     absorption = (net >= net_min * 3 and ob_spot >= 0.45)
-    if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass:
+    if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass and not volume_explosion:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         if ticker.get("futures_only"):
