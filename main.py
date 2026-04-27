@@ -1496,8 +1496,9 @@ def _check(sym, ticker, interval):
     # ob_sellers threshold: 60% fixed — all winners had ≥60% bids (REPAI=60%, BLINKY=68%)
     # BEAT=46% and RIVER=48% were losers — sub-60% bids = no real buyer conviction
     _ob_min_spot = 0.60
-    # Absorption bypass: overwhelming net flow (3x net_min) forgives borderline OB
-    absorption = (net >= net_min * 3 and ob_spot >= 0.45)
+    # Absorption bypass: ob_spot >= 0.55 required even with strong net flow
+    # QUAI pattern: ob=54% + net=$15K triggered absorption — too easy at 0.45
+    absorption = (net >= net_min * 3 and ob_spot >= 0.55)
     if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass and not volume_explosion:
         _rej("ob_sellers"); return
     if exchange == "Binance":
@@ -2235,8 +2236,10 @@ def scan_quiet_accum(all_t):
             continue
 
         ratio = buy_v / sell_v
-        # Ultra-low price (DENT/SHIB type): accept 1.6x — flows small in USD
-        _ratio_min = 1.6 if price < 0.001 else 1.8
+        # Ratio floors: winners show ≥2.5x minimum (PGVERSE=3.5x, SXT=9.3x, GT=34.9x)
+        # SKL(1.9x) and TREE(2.0x) were weak signals — raise floor to match Micro tier
+        # Ultra-low price (DENT type): accept 2.0x — USD flows are small at $0.000061
+        _ratio_min = 2.0 if price < 0.001 else 2.5
         if ratio < _ratio_min:
             continue
 
