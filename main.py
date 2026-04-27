@@ -62,7 +62,8 @@ STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB"
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
 # Coins to skip permanently: delisted, suspended, or confirmed manipulation-prone
 BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA",
-                  "XAUT", "PAXG", "XAGX"}   # Gold/silver commodity tokens — not crypto
+                  "XAUT", "PAXG", "XAGX",   # Gold/silver commodity tokens
+                  "LSM"}                      # Confirmed wash-trading manipulation (97% fake bids)
 
 # ── Coin Categories — used in daily report Top 10 ──────────────
 COIN_CATEGORIES = {
@@ -2210,6 +2211,9 @@ def scan_quiet_accum(all_t):
         if now - _signal_dedup.get(sym, 0) < 7200:
             continue
         if now - alerted.get(sym, 0) < COOLDOWN:
+            continue
+        # Skip extreme micro-price coins (< $0.000001) — almost always scams/dead
+        if price < 0.000001:
             continue
         # skip MEXC tokenized stocks
         price = t["price"]
