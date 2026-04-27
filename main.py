@@ -2265,10 +2265,9 @@ def scan_quiet_accum(all_t):
                 continue
 
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
-        if ob_spot < 0.56:
+        if ob_spot < 0.60:
             continue
         # Fake wall guard: >95% bids = artificial buy wall (LSM pattern: 98% bids + dying coin)
-        # Legitimate accumulation never needs 95%+ bids — real buyers buy at market
         if ob_spot > 0.95:
             continue
 
