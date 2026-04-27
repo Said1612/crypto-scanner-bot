@@ -780,6 +780,9 @@ def check_milestones(all_t):
     expired = []   # list of (sym, reason)
 
     for sym, info in list(tracking.items()):
+        # Guard: skip entries missing required keys (old/migrated tracking data)
+        if "t0" not in info or "entry" not in info:
+            expired.append((sym, "corrupted")); continue
         elapsed = now - info["t0"]
 
         # ── Expiry checks (no API needed) ────────────────────────────────
