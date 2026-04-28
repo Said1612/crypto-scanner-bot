@@ -1501,7 +1501,10 @@ def _check(sym, ticker, interval):
     # Absorption bypass: ob_spot >= 0.55 required even with strong net flow
     # QUAI pattern: ob=54% + net=$15K triggered absorption — too easy at 0.45
     absorption = (net >= net_min * 3 and ob_spot >= 0.55)
-    if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass and not volume_explosion:
+    # volume_explosion bypass: only when ob >= 0.55 (RAY=59% ✅, BANK=48% ❌)
+    # spike 16x with 48% bids = selling INTO the volume, not accumulation
+    _vol_exp_ob_ok = volume_explosion and ob_spot >= 0.55
+    if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass and not _vol_exp_ob_ok:
         _rej("ob_sellers"); return
     if exchange == "Binance":
         if ticker.get("futures_only"):
