@@ -2209,6 +2209,13 @@ def scan_quiet_accum(all_t):
         chg = t["change"]
         if chg > 12.0 or chg < -35.0:
             continue
+        # Post-pump trap: coin pumped big intraday then crashed to "bottom" — P&D setup
+        # GT pattern: pumped to $0.179 → fell to $0.128 (pos≈3%) → fake ratio 34.9x → dump
+        # pump_size>30% + crash>20% from high = artificial bottom, not real accumulation
+        _pump_size     = (h24 - l24) / l24 * 100 if l24 > 0 else 0
+        _crash_from_top = (h24 - t["price"]) / h24 * 100 if h24 > 0 else 0
+        if _pump_size > 30.0 and _crash_from_top > 20.0:
+            continue
         if sym in tracking:
             continue
         if now - _signal_dedup.get(sym, 0) < 7200:
