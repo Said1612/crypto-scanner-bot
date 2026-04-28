@@ -56,6 +56,7 @@ MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
 TRACK_HOURS      = 24
 SIGNAL_TIMEOUT_H = 8      # expire signal if no +5% within 8h (weak/slow signals)
 SIGNAL_SL_PCT    = -5.0   # stop-loss: exit tracking if -5% below entry
+SIGNAL_DB        = "signal_history.json"  # ML training data — append only, never reset
 
 STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM",
                   "XUSD","RLUSD","BFUSD","U"}   # v15.3: added XUSD/RLUSD/BFUSD/U (fake moonshots via stablecoin volume)
@@ -180,7 +181,8 @@ _last_report_time  = 0.0   # cooldown: prevents duplicate /report within 120s
 signal_count  = 0
 market_bias   = 0
 
-DAILY_LOG = "daily_log.json"   # persists daily_results across restarts
+DAILY_LOG  = "daily_log.json"   # persists daily_results across restarts
+_signal_db : List[dict] = []    # ML training DB — loaded from SIGNAL_DB on start
 market_cvd    = 0.0
 _diag : Dict[str, int] = {}   # diagnostic: rejection counts per filter
 _multi_confirm       : Dict[str, dict] = {}   # {sym: {"count": N, "scanners": [], "last_time": ts}}
@@ -270,6 +272,70 @@ def load_state():
                  len(alerted), len(tracking), signal_count)
     except Exception as e:
         log.warning("State load: %s", e)
+
+# ══════════════════════════════════════════════════════
+#  SIGNAL DATABASE  (ML training data)
+# ══════════════════════════════════════════════════════
+
+def load_signal_db():
+    global _signal_db
+    try:
+        with open(SIGNAL_DB) as f:
+            _signal_db = json.load(f)
+        log.info("signal_db loaded: %d records", len(_signal_db))
+    except Exception:
+        _signal_db = []
+
+def _save_signal_db():
+    try:
+        with open(SIGNAL_DB, "w") as f:
+            json.dump(_signal_db, f, indent=2, ensure_ascii=False)
+    except Exception as e:
+        log.debug("signal_db save: %s", e)
+
+def _db_add(sym, price, exchange, tier_name, scanner,
+            ratio, ob_spot, score, pos24, spike, net, move, funding):
+    """Record a new signal with all parameters for future ML training."""
+    _signal_db.append({
+        "id":           f"{sym}_{int(time.time())}",
+        "sym":          sym,
+        "date":         datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "timestamp":    int(time.time()),
+        # Context
+        "exchange":     exchange,
+        "tier":         tier_name,
+        "scanner":      scanner,        # main / supertrend / accum
+        "market_bias":  market_bias,
+        # Signal metrics (features for ML)
+        "price_entry":  price,
+        "ratio":        round(ratio, 3),
+        "ob_spot":      round(ob_spot, 3),
+        "score":        score,
+        "pos24":        round(pos24, 3),
+        "spike":        round(spike, 2),
+        "net_usd":      round(net, 0),
+        "move_pct":     round(move, 2),
+        "funding":      funding,
+        # Outcome (filled when signal closes)
+        "outcome":      "active",       # active → success / stoploss / timeout / expired
+        "max_gain_pct": 0.0,
+        "price_exit":   None,
+        "duration_min": None,
+        "close_reason": None,
+    })
+    _save_signal_db()
+
+def _db_close(sym, outcome, max_gain, price_exit, duration_min, reason):
+    """Update outcome when a signal closes (stop-loss / timeout / expired)."""
+    for rec in reversed(_signal_db):
+        if rec["sym"] == sym and rec["outcome"] == "active":
+            rec["outcome"]      = outcome
+            rec["max_gain_pct"] = round(max_gain, 2)
+            rec["price_exit"]   = price_exit
+            rec["duration_min"] = duration_min
+            rec["close_reason"] = reason
+            _save_signal_db()
+            return
 
 # ══════════════════════════════════════════════════════
 #  DATA FETCHING
@@ -832,12 +898,18 @@ def check_milestones(all_t):
     for sym, reason in expired:
         info = tracking.pop(sym, None)
         if info:
+            _max   = info.get("max", 0.0)
+            _t0    = info.get("t0", now)
+            _dur   = int((now - _t0) / 60)
+            _exit  = all_t.get(sym, {}).get("price", info["entry"])
+            _out   = "success" if _max >= 5.0 else reason
+            _db_close(sym, _out, _max, _exit, _dur, reason)
             daily_results.append({
                 "sym":      sym,
                 "entry":    info["entry"],
-                "max":      info.get("max", 0.0),
-                "elapsed":  int(now - info["t0"]),
-                "success":  info.get("max", 0.0) >= 5.0,
+                "max":      _max,
+                "elapsed":  int(now - _t0),
+                "success":  _max >= 5.0,
                 "reason":   reason,
                 "exchange": info.get("exchange", "MEXC"),
                 "ts":       int(now),
@@ -1663,8 +1735,8 @@ def _check(sym, ticker, interval):
              sym, tier["name"], spike, _fv(net), ratio, exchange, interval, sig_msg_id)
 
     # Save state AFTER confirmed delivery — no tracking without notification
-    _signal_dedup[sym]  = now    # dedup: block same coin for 60s
-    _alerted_price[sym] = price  # frozen-price guard: skip if exact same price next time
+    _signal_dedup[sym]  = now
+    _alerted_price[sym] = price
     alerted[sym] = now
     tracking[sym] = {
         "entry":      price,
@@ -1673,8 +1745,10 @@ def _check(sym, ticker, interval):
         "max":        0.0,
         "exchange":   exchange,
         "is_flash":   is_flash,
-        "sig_msg_id": sig_msg_id,   # for "Original Signal" button in milestones
+        "sig_msg_id": sig_msg_id,
     }
+    _db_add(sym, price, exchange, tier["name"], "main",
+            ratio, ob_spot, score, pos24, spike, net, move, funding_label)
     save_state()
 
 # ══════════════════════════════════════════════════════
@@ -2170,6 +2244,9 @@ def scan_supertrend(all_t):
                 "is_flash":   False,
                 "sig_msg_id": sig_msg_id,
             }
+            _db_add(sym, price, exchange, tier["name"], "supertrend",
+                    ratio_st, ob_spot, score, pos24, vol_ratio, net, _move_1h,
+                    f"Supertrend flip {flip_ago}h")
             save_state()
             log.info("SUPERTREND %s price=%.6g vol=%.1fx net=%s flip=%dh score=%.1f",
                      sym, price, vol_ratio, _net_str, flip_ago, score)
@@ -2347,14 +2424,15 @@ def scan_quiet_accum(all_t):
             _alerted_price[sym]   = price
             tracking[sym] = {
                 "entry":      price,
-                "ts":         now,
-                "msg_id":     sig_msg_id,
+                "t0":         now,        # fixed: was "ts" — check_milestones needs "t0"
+                "hit":        set(),
+                "max":        0.0,
                 "exchange":   exchange,
-                "base_url":   base_url,
-                "tier":       tier["name"],
                 "is_flash":   False,
                 "sig_msg_id": sig_msg_id,
             }
+            _db_add(sym, price, exchange, tier["name"], "accum",
+                    ratio, ob_spot, score, pos24, spike, net, t["change"], "—")
             save_state()
             fired += 1
             log.info("ACCUM %s pos24=%d%% ratio=%.1f spike=%.1fx score=%.1f",
@@ -2373,8 +2451,9 @@ def main():
     global last_fast, last_slow, last_super, last_accum, last_report, last_report_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
-    register_commands()   # register /report in Telegram menu
+    register_commands()
     load_state()
+    load_signal_db()
 
     send(
         "🎯 *MAFIO SNIPER v3.2*\n"
