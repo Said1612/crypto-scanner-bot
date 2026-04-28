@@ -2213,12 +2213,12 @@ def scan_quiet_accum(all_t):
             continue
         if now - alerted.get(sym, 0) < COOLDOWN:
             continue
-        # Skip extreme micro-price coins (< $0.000001) — almost always scams/dead
-        if price < 0.000001:
-            continue
         # skip MEXC tokenized stocks
         price = t["price"]
         if t["exchange"] == "MEXC" and sym[:-4].endswith("ON") and price > 20:
+            continue
+        # Skip extreme micro-price coins (< $0.000001) — almost always scams/dead
+        if price < 0.000001:
             continue
         candidates.append((sym, pos24, t))
 
