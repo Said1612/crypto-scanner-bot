@@ -1223,11 +1223,13 @@ def _check(sym, ticker, interval):
     # ── Exchange-specific sensitivity (fully isolated thresholds) ───────────
     if exchange == "Binance":
         # Binance large-caps: high baseline volume, efficient 2-sided market
-        # → spike fires less dramatically, ratio lower, net scales with coin size
-        spike_min *= 0.70                              # 30% easier (was 20%) — BTC-type spikes are subtle
-        ratio_min *= 0.85                              # 15% easier ratio — Binance market is 2-sided
+        # → spike fires less dramatically, net scales with coin size
+        spike_min *= 0.70                              # 30% easier — BTC-type spikes are subtle
+        # Ratio discount: only for Mid/Large cap (deep liquidity = naturally lower ratio)
+        # Micro/Small cap Binance: full ratio required — VINE(2.2x) failed in 10m at pos69%
+        if tier["name"] in ("Mid", "Large"):
+            ratio_min *= 0.85                          # 15% easier for large liquid coins only
         # Proportional net: 0.25% of daily volume, capped at $80K, floor $5K
-        # Scales naturally: $10M vol → $25K | $50M vol → $62.5K | $200M vol → $80K
         net_min = min(max(vol_24h * 0.0025, 5_000), 80_000)
     else:
         # MEXC: small-cap incubator — raised from $1K to $2K after MFT ghost signals
