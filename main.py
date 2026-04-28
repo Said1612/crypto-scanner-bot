@@ -36,8 +36,8 @@ FAST_TICKER_MOVE = 0.3   # 5s price delta trigger — lowered 0.5→0.3 to catch
 # Mid cap    $15-80M: larger moves
 # Large cap  > $80M : hardest to move
 TIERS = [
-    # Micro: tiny liquidity
-    {"name": "Micro",  "vol_max": 2_000_000,  "vol_min": 50_000,    "spike": 3.5, "ratio": 2.5, "net": 5_000},
+    # Micro: tiny liquidity — high ratio required (VINE 2.2x failed; 3.0 base → ~2.64 neutral)
+    {"name": "Micro",  "vol_max": 2_000_000,  "vol_min": 50_000,    "spike": 3.5, "ratio": 3.0, "net": 5_000},
     # Small: medium liquidity
     {"name": "Small",  "vol_max": 15_000_000, "vol_min": 300_000,   "spike": 2.8, "ratio": 2.5, "net": 15_000},
     # Mid: good liquidity
@@ -1625,8 +1625,8 @@ def _check(sym, ticker, interval):
         _score_floor = 6.0
     elif market_bias <= -25:      # Bear: raise bar significantly
         _score_floor = 5.5
-    else:                         # Neutral / Bull: standard floor
-        _score_floor = 3.5 if exchange == "Binance" else 4.0
+    else:                         # Neutral / Bull: raised from 3.5/4.0 — too many weak signals
+        _score_floor = 5.0
     if score < _score_floor:
         _rej("low_score"); return
 
@@ -2071,8 +2071,8 @@ def scan_supertrend(all_t):
         if flip_ago is None and not trend_accel:
             _rj("st_no_flip"); continue   # been bullish >12h with no acceleration
 
-        # Volume confirmation: current candle > 1.2× 10-candle average (slightly relaxed)
-        if vol_ratio < 1.2:
+        # Volume confirmation: current candle > 2.0× 10-candle average (DOGE had 1.5x = too weak)
+        if vol_ratio < 2.0:
             _rj("st_low_vol"); continue
 
         # Net flow — 60-min window (relaxed floor vs spike scanner)
@@ -2107,7 +2107,7 @@ def scan_supertrend(all_t):
         # STABLE had 86% ob but no move = classic distribution. 88% triggers bull_trap in _check
         # but supertrend needs earlier block since it has no bull_trap filter
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
-        _st_ob_min = 0.58 if market_bias <= -25 else 0.50
+        _st_ob_min = 0.60                              # aligned with main scanner floor
         if ob_spot < _st_ob_min:
             _rj("st_ob_sellers"); continue
         if ob_spot > 0.79:
