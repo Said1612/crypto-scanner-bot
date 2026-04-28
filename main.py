@@ -2100,8 +2100,14 @@ def scan_supertrend(all_t):
 
         # Stale flip + high position = late entry into old trend
         # GRIFFAIN: flip 8h ago + 79% position = trend already priced in
-        if flip_ago is not None and flip_ago > 5 and pos24 > 0.70:
+        # BB: flip 5h ago + 81% pos + 0% move = >=5 (not >5) catches exact boundary
+        if flip_ago is not None and flip_ago >= 5 and pos24 > 0.70:
             _rj("st_stale_high"); continue
+
+        # Stale flip + no price momentum = dead trend (BB pattern: 5h flip, 0.00% 1h move, pos 81%)
+        # If flip was ≥3h ago and price hasn't moved ≥0.5% in the last candle + pos already high
+        if flip_ago is not None and flip_ago >= 3 and _move_1h < 0.5 and pos24 > 0.65:
+            _rj("st_stale_flat"); continue
 
         # Order book: block suspicious distribution (ob > 83% = smart money selling into bids)
         # STABLE had 86% ob but no move = classic distribution. 88% triggers bull_trap in _check
