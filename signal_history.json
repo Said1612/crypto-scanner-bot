@@ -3918,7 +3918,7 @@
     "move_pct": 3.08,
     "funding": "neutral",
     "outcome": "success",
-    "max_gain_pct": 30.0,
+    "max_gain_pct": 31.0,
     "price_exit": null,
     "duration_min": null,
     "close_reason": "historical",
