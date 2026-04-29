@@ -4667,11 +4667,11 @@
     "net_usd": 65400,
     "move_pct": -0.59,
     "funding": "spot",
-    "outcome": "stoploss",
+    "outcome": "active",
     "max_gain_pct": null,
     "price_exit": null,
     "duration_min": null,
-    "close_reason": "failed",
+    "close_reason": null,
     "note": null
   },
   {
