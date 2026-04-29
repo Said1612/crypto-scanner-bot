@@ -4667,12 +4667,12 @@
     "net_usd": 65400,
     "move_pct": -0.59,
     "funding": "spot",
-    "outcome": "active",
+    "outcome": "stoploss",
     "max_gain_pct": null,
     "price_exit": null,
     "duration_min": null,
-    "close_reason": null,
-    "note": null
+    "close_reason": "pump_dump_trap",
+    "note": "P&D TRAP: 97% bids + ratio 29.3x were artificial. Token already dumped -99% from peak. 0% from bottom misleading — real trend is down."
   },
   {
     "id": "TREEUSDT_0.0671_2026-04-27 15:30:00",
