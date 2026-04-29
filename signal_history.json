@@ -5023,5 +5023,30 @@
     "duration_min": null,
     "close_reason": null,
     "note": null
+  },
+  {
+    "id": "DASHUSDT_35.08_2026-04-29 09:40:00",
+    "sym": "DASHUSDT",
+    "date": "2026-04-29 09:40:00",
+    "timestamp": 1777456800,
+    "exchange": "Binance",
+    "tier": "Mid",
+    "scanner": "scalp",
+    "market_bias": 0,
+    "price_entry": 35.08,
+    "ratio": 3.4,
+    "ob_spot": 0.85,
+    "score": 8.2,
+    "pos24": 38.0,
+    "spike": 3.5,
+    "net_usd": 207800.0,
+    "move_pct": 0.71,
+    "funding": "neutral",
+    "outcome": "active",
+    "max_gain_pct": null,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": null,
+    "note": "Signal #8 — Bullish Flow, 85% bids, +207.8K net inflow"
   }
 ]
