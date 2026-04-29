@@ -11,6 +11,14 @@ from datetime import datetime, timezone
 from typing import Dict, List, Tuple, Optional
 import requests
 
+# AI agent — optional, loads model from signal_history.json at startup
+try:
+    from ai_agent import MafioAgent as _MafioAgentCls
+    _ai_agent = _MafioAgentCls()
+except Exception as _ai_err:
+    _ai_agent = None
+    logging.getLogger(__name__).warning("AI agent not loaded: %s", _ai_err)
+
 # ══════════════════════════════════════════════════════
 #  CONFIG
 # ══════════════════════════════════════════════════════
@@ -684,6 +692,28 @@ def send(text, reply_markup=None):
     """Convenience wrapper — returns bool only (backward compatible)."""
     ok, _ = send_ex(text, reply_markup)
     return ok
+
+def _ai_assess(sym, exchange, tier, scanner, score,
+               ob_spot, ratio, pos24, spike, net_usd, move_pct, funding) -> str:
+    """Return a short AI assessment line to append to signal messages."""
+    if _ai_agent is None:
+        return ""
+    try:
+        sig = {
+            "sym": sym, "exchange": exchange, "tier": tier,
+            "scanner": scanner, "score": score, "ob_spot": ob_spot,
+            "ratio": ratio, "pos24": pos24, "spike": spike,
+            "net_usd": net_usd, "move_pct": move_pct, "funding": funding,
+        }
+        r = _ai_agent.predict(sig)
+        prob    = r.get("prob", 0)
+        verdict = r.get("verdict", "")
+        emoji   = r.get("emoji", "⚪")
+        warns   = r.get("warnings", [])
+        warn_str = f"\n   ⚠️ _{warns[0]}_" if warns else ""
+        return f"\n🤖 *AI:* {emoji} `{prob}%` · {verdict}{warn_str}\n{'━'*20}"
+    except Exception:
+        return ""
 
 def _sig_link(msg_id):
     """
@@ -1725,6 +1755,8 @@ def _check(sym, ticker, interval):
                        vol_explosion=volume_explosion,
                        interval=interval,
                        is_flash=is_flash)
+    msg += _ai_assess(sym, exchange, tier["name"], "main",
+                      score, ob_spot, ratio, pos24, spike, net, move, funding_label)
     keyboard = _trade_keyboard(sym, exchange)   # signal has no orig link yet
     ok, sig_msg_id = send_ex(msg, keyboard)
     if not ok:
@@ -2228,6 +2260,9 @@ def scan_supertrend(all_t):
             signal_type="SUPERTREND BREAKOUT 📈",
         )
 
+        msg += _ai_assess(sym, exchange, tier["name"], "supertrend",
+                          score, ob_spot, ratio_st, pos24, vol_ratio, net, _move_1h,
+                          f"Supertrend flip {flip_ago}h")
         keyboard = _trade_keyboard(sym, exchange)
         ok, sig_msg_id = send_ex(msg, keyboard)
         if ok:
@@ -2426,6 +2461,8 @@ def scan_quiet_accum(all_t):
             f"{'━'*20}"
         )
 
+        msg += _ai_assess(sym, exchange, tier["name"], "quiet_accum",
+                          score, ob_spot, ratio, pos24, spike, net, t["change"], "—")
         kb = _trade_keyboard(sym, exchange)
         ok, sig_msg_id = send_ex(msg, reply_markup=kb)
         if ok:
