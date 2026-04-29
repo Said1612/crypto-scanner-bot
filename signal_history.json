@@ -4048,5 +4048,30 @@
     "duration_min": null,
     "close_reason": null,
     "note": "XLM Binance — signal #1 of current session"
+  },
+  {
+    "id": "CHIPUSDT_historical_reference",
+    "sym": "CHIPUSDT",
+    "date": null,
+    "timestamp": 0,
+    "exchange": null,
+    "tier": "Unknown",
+    "scanner": "main",
+    "market_bias": 0,
+    "price_entry": null,
+    "ratio": null,
+    "ob_spot": null,
+    "score": null,
+    "pos24": null,
+    "spike": null,
+    "net_usd": null,
+    "move_pct": null,
+    "funding": null,
+    "outcome": "success",
+    "max_gain_pct": 340.0,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": "historical",
+    "note": "CHIP +340% confirmed by user — reference signal (not in log file)"
   }
 ]
