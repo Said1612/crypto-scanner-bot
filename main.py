@@ -2378,8 +2378,9 @@ def scan_quiet_accum(all_t):
         ob_spot = fetch_ob_imbalance(sym, base_url, levels=20)
         if ob_spot < 0.60:
             continue
-        # Fake wall guard: >95% bids = artificial buy wall (LSM pattern: 98% bids + dying coin)
-        if ob_spot > 0.95:
+        # Fake wall guard: ≥95% bids = artificial buy wall (LSM/ZEUS pattern: pump+dump)
+        # ZEUS (ob=0.95, MEXC) confirmed P&D: +9.4% spike then -5.4% crash below entry
+        if ob_spot >= 0.95:
             continue
 
         tier  = get_tier(vol_24h)

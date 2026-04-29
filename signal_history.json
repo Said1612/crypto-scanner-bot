@@ -5067,11 +5067,11 @@
     "net_usd": 11100.0,
     "move_pct": 5.37,
     "funding": "neutral",
-    "outcome": "active",
-    "max_gain_pct": null,
-    "price_exit": null,
-    "duration_min": null,
-    "close_reason": null,
-    "note": "Signal #9 — ob_spot exactly 0.95 (filter boundary), 66% from bottom ⚠️, small net flow 11.1K"
+    "outcome": "reversal",
+    "max_gain_pct": 9.4,
+    "price_exit": 0.006904,
+    "duration_min": 143,
+    "close_reason": "pump_and_dump",
+    "note": "P&D confirmed: pumped to 0.007991 (+9.4%) then dumped to 0.006904 (-5.4% from entry). ob_spot=0.95 on MEXC = fake wall. Confirms filter should be >= 0.95 not > 0.95"
   }
 ]
