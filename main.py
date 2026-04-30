@@ -694,10 +694,10 @@ def send(text, reply_markup=None):
     return ok
 
 def _ai_assess(sym, exchange, tier, scanner, score,
-               ob_spot, ratio, pos24, spike, net_usd, move_pct, funding) -> str:
-    """Return a short AI assessment line to append to signal messages."""
+               ob_spot, ratio, pos24, spike, net_usd, move_pct, funding) -> tuple:
+    """Return (ai_text, blocked). blocked=True only when AI<40% + sellers dominate OB."""
     if _ai_agent is None:
-        return ""
+        return "", False
     try:
         sig = {
             "sym": sym, "exchange": exchange, "tier": tier,
@@ -712,9 +712,16 @@ def _ai_assess(sym, exchange, tier, scanner, score,
         warns   = r.get("warnings", [])
         model   = r.get("model", exchange)
         warn_str = f"\n   ⚠️ _{warns[0]}_" if warns else ""
-        return f"\n🤖 *AI [{model}]:* {emoji} `{prob}%` · {verdict}{warn_str}\n{'━'*20}"
+        text = f"\n🤖 *AI [{model}]:* {emoji} `{prob}%` · {verdict}{warn_str}\n{'━'*20}"
+        # Block only when AI very low AND sellers clearly dominate OB (CCD/dump pattern)
+        # Avoid blocking signals like ARIA (low score but real breakout)
+        blocked = (prob < 40 and ob_spot < 0.45)
+        if blocked:
+            log.info("AI_BLOCK %s prob=%.1f%% ob=%.0f%% (AI<40%% + sellers dominate)",
+                     sym, prob, ob_spot * 100)
+        return text, blocked
     except Exception:
-        return ""
+        return "", False
 
 def _sig_link(msg_id):
     """
@@ -1761,8 +1768,11 @@ def _check(sym, ticker, interval):
                        vol_explosion=volume_explosion,
                        interval=interval,
                        is_flash=is_flash)
-    msg += _ai_assess(sym, exchange, tier["name"], "main",
-                      score, ob_spot, ratio, pos24, spike, net, move, funding_label)
+    ai_str, ai_blocked = _ai_assess(sym, exchange, tier["name"], "main",
+                                    score, ob_spot, ratio, pos24, spike, net, move, funding_label)
+    if ai_blocked:
+        _rej("ai_block"); return
+    msg += ai_str
     keyboard = _trade_keyboard(sym, exchange)   # signal has no orig link yet
     ok, sig_msg_id = send_ex(msg, keyboard)
     if not ok:
@@ -2266,9 +2276,12 @@ def scan_supertrend(all_t):
             signal_type="SUPERTREND BREAKOUT 📈",
         )
 
-        msg += _ai_assess(sym, exchange, tier["name"], "supertrend",
-                          score, ob_spot, ratio_st, pos24, vol_ratio, net, _move_1h,
-                          f"Supertrend flip {flip_ago}h")
+        ai_str, ai_blocked = _ai_assess(sym, exchange, tier["name"], "supertrend",
+                                        score, ob_spot, ratio_st, pos24, vol_ratio, net, _move_1h,
+                                        f"Supertrend flip {flip_ago}h")
+        if ai_blocked:
+            continue
+        msg += ai_str
         keyboard = _trade_keyboard(sym, exchange)
         ok, sig_msg_id = send_ex(msg, keyboard)
         if ok:
@@ -2465,8 +2478,11 @@ def scan_quiet_accum(all_t):
             f"{'━'*20}"
         )
 
-        msg += _ai_assess(sym, exchange, tier["name"], "quiet_accum",
-                          score, ob_spot, ratio, pos24, spike, net, t["change"], "—")
+        ai_str, ai_blocked = _ai_assess(sym, exchange, tier["name"], "quiet_accum",
+                                        score, ob_spot, ratio, pos24, spike, net, t["change"], "—")
+        if ai_blocked:
+            continue
+        msg += ai_str
         kb = _trade_keyboard(sym, exchange)
         ok, sig_msg_id = send_ex(msg, reply_markup=kb)
         if ok:
