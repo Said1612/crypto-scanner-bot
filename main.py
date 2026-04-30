@@ -891,9 +891,11 @@ def check_milestones(all_t):
         elapsed = now - info["t0"]
 
         # ── Expiry checks (no API needed) ────────────────────────────────
-        # 1. Hard limit: 24h max tracking window
+        # 1. Hard limit: 24h max tracking window — remove from memory only, keep DB as active
         if elapsed > TRACK_HOURS * 3600:
-            expired.append((sym, "expired")); continue
+            tracking.pop(sym, None)
+            save_state()
+            continue
 
         t = all_t.get(sym)
         if not t: continue
@@ -901,15 +903,14 @@ def check_milestones(all_t):
         if gain > info.get("max", 0.0):
             info["max"] = gain
 
-        # 2. Stop-loss: -5% below entry → exit immediately + notify once
+        # 2. Stop-loss alert only — no auto-close, signal stays active
         if gain <= SIGNAL_SL_PCT and not info.get("sl_alerted"):
             info["sl_alerted"] = True
             _fire_stoploss(sym, gain, t["price"], info["entry"],
                            int(elapsed), info["exchange"])
-            expired.append((sym, "stoploss")); continue
 
-        # 3. Timeout: 8h with no +5% = slow/weak signal → expire silently
-        if elapsed > SIGNAL_TIMEOUT_H * 3600 and info.get("max", 0.0) < 5.0:
+        # 3. Timeout removed — signals run for full 24h window
+        if False and elapsed > SIGNAL_TIMEOUT_H * 3600 and info.get("max", 0.0) < 5.0:
             expired.append((sym, "timeout")); continue
 
         # ── Milestone alerts ─────────────────────────────────────────────

@@ -6,6 +6,7 @@ Access: http://<vps-ip>:8080
 
 import json
 import os
+import time
 import threading
 import time
 from datetime import datetime, date
@@ -44,38 +45,69 @@ def get_price(sym: str, exchange: str) -> float | None:
 
 # ── API routes ────────────────────────────────────────────────────────────────
 
+def _age_hours(s):
+    ts = s.get("timestamp", 0)
+    if ts:
+        return (time.time() - ts) / 3600
+    return 999
+
+
 @app.route("/api/active")
 def api_active():
     signals = load_signals()
-    active  = [s for s in signals if s.get("outcome") == "active"]
+    # Active = outcome is active AND signal is less than 24h old
+    active = [s for s in signals
+              if s.get("outcome") == "active" and _age_hours(s) < 24]
     active.sort(key=lambda x: x.get("timestamp", 0), reverse=True)
-    # Keep only the latest entry per symbol
-    seen = set()
-    deduped = []
+    # Keep only the latest entry per symbol+exchange
+    seen, deduped = set(), []
     for s in active:
         key = (s.get("sym"), s.get("exchange"))
         if key not in seen:
             seen.add(key)
             deduped.append(s)
-    active = deduped
 
     result = []
-    for s in active:
+    for s in deduped:
         sym      = s.get("sym", "")
         exchange = s.get("exchange", "")
         entry    = s.get("price_entry")
         current  = get_price(sym, exchange)
         chg      = round((current - entry) / entry * 100, 2) if (entry and current) else None
+        result.append({
+            "sym": sym, "exchange": exchange, "entry": entry,
+            "current": current, "change": chg,
+            "score": s.get("score"), "scanner": s.get("scanner"),
+            "date": s.get("date", ""),
+        })
+    return jsonify(result)
+
+
+@app.route("/api/all")
+def api_all():
+    signals = load_signals()
+    signals_sorted = sorted(signals, key=lambda x: x.get("timestamp", 0), reverse=True)
+
+    result = []
+    for s in signals_sorted[:200]:
+        sym      = s.get("sym", "")
+        exchange = s.get("exchange", "")
+        entry    = s.get("price_entry")
+        outcome  = s.get("outcome", "active")
+
+        # Fetch live price for still-active signals
+        current = None
+        chg     = s.get("max_gain_pct")
+        if outcome == "active":
+            current = get_price(sym, exchange)
+            if entry and current:
+                chg = round((current - entry) / entry * 100, 2)
 
         result.append({
-            "sym":      sym,
-            "exchange": exchange,
-            "entry":    entry,
-            "current":  current,
-            "change":   chg,
-            "score":    s.get("score"),
-            "scanner":  s.get("scanner"),
-            "date":     s.get("date", ""),
+            "sym": sym, "exchange": exchange, "entry": entry,
+            "current": current, "change": chg,
+            "score": s.get("score"), "scanner": s.get("scanner"),
+            "outcome": outcome, "date": s.get("date", ""),
         })
     return jsonify(result)
 
@@ -263,6 +295,7 @@ tr:hover td{background:#161b22}
 <div class="tabs">
   <div class="tab active" onclick="showTab('active')">🟢 Active</div>
   <div class="tab" onclick="showTab('today')">📅 Today</div>
+  <div class="tab" onclick="showTab('all')">📁 All Signals</div>
 </div>
 
 <div id="sec-active" class="section active">
@@ -279,9 +312,17 @@ tr:hover td{background:#161b22}
   </tr></thead><tbody id="tbl-today"></tbody></table>
 </div>
 
+<div id="sec-all" class="section">
+  <table><thead><tr>
+    <th>Symbol</th><th>Exchange</th><th>Entry</th><th>Price / Exit</th>
+    <th>Change</th><th>Score</th><th>Scanner</th><th>Status</th><th>Date</th>
+  </tr></thead><tbody id="tbl-all"></tbody></table>
+</div>
+
 <script>
+const TABS = ['active','today','all'];
 function showTab(name){
-  document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',['active','today'][i]===name));
+  document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',TABS[i]===name));
   document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
   document.getElementById('sec-'+name).classList.add('active');
 }
@@ -359,8 +400,29 @@ async function loadToday(){
   }).join('');
 }
 
+async function loadAll(){
+  const rows=await(await fetch('/api/all')).json();
+  const tb=document.getElementById('tbl-all');
+  if(!rows.length){tb.innerHTML='<tr><td colspan="9" class="empty">No signals</td></tr>';return;}
+  tb.innerHTML=rows.map(s=>{
+    const xbadge=s.exchange==='Binance'?'b-binance':'b-mexc';
+    const out=s.outcome||'active';
+    return`<tr>
+      <td><strong>${s.sym.replace('USDT','')}</strong></td>
+      <td><span class="badge ${xbadge}">${s.exchange}</span></td>
+      <td>${fmtPrice(s.entry)}</td>
+      <td>${fmtPrice(s.current)}</td>
+      <td>${fmtChg(s.change)}</td>
+      <td>${s.score||'—'}</td>
+      <td>${s.scanner||'—'}</td>
+      <td><span class="badge b-${out}">${out}</span></td>
+      <td>${fmtDate(s.date)}</td>
+    </tr>`;
+  }).join('');
+}
+
 async function refresh(){
-  await Promise.all([loadStats(),loadActive(),loadToday()]);
+  await Promise.all([loadStats(),loadActive(),loadToday(),loadAll()]);
   document.getElementById('last-update').textContent=
     'Updated: '+new Date().toLocaleTimeString()+' · auto 30s';
 }
