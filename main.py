@@ -2337,15 +2337,6 @@ def scan_quiet_accum(all_t):
         _crash_from_top = (h24 - t["price"]) / h24 * 100 if h24 > 0 else 0
         if _pump_size > 30.0 and _crash_from_top > 20.0:
             continue
-        # Falling-knife + fake accumulation — LKT/MEXC post-crash pattern:
-        # Very high ratio (≥20x) + near-total bid dominance (≥88%) + still falling (chg<-5%)
-        # = market maker placing artificial buy wall on a dying token to attract buyers.
-        # GT filter catches intraday P&D; this catches multi-day post-crash traps.
-        if (exchange == "MEXC"
-                and ratio >= 20.0
-                and ob_spot >= 0.88
-                and chg < -5.0):
-            continue
         if sym in tracking:
             continue
         if now - _signal_dedup.get(sym, 0) < 7200:
@@ -2416,6 +2407,13 @@ def scan_quiet_accum(all_t):
         # Fake wall guard: ≥95% bids = artificial buy wall (LSM/ZEUS pattern: pump+dump)
         # ZEUS (ob=0.95, MEXC) confirmed P&D: +9.4% spike then -5.4% crash below entry
         if ob_spot >= 0.95:
+            continue
+        # Falling-knife + fake accumulation — LKT/MEXC post-crash pattern:
+        # ratio ≥20x + ob ≥88% + still falling = artificial buy wall on dying token
+        if (exchange == "MEXC"
+                and ratio >= 20.0
+                and ob_spot >= 0.88
+                and t["change"] < -5.0):
             continue
 
         tier  = get_tier(vol_24h)
