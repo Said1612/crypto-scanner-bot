@@ -5273,5 +5273,30 @@
     "duration_min": null,
     "close_reason": null,
     "note": "Ratio 122.8x — 41.1K$ in vs 335$ out. AI 90.1% confident. 6% from bottom."
+  },
+  {
+    "id": "ARTXUSDT_0.25285_2026-04-30 16:50:00",
+    "sym": "ARTXUSDT",
+    "date": "2026-04-30 16:50:00",
+    "timestamp": 1777569000,
+    "exchange": "MEXC",
+    "tier": "Small",
+    "scanner": "momentum",
+    "market_bias": 0,
+    "price_entry": 0.25285,
+    "ratio": 521.1,
+    "ob_spot": 0.76,
+    "score": 8.1,
+    "pos24": 20.0,
+    "spike": 3.6,
+    "net_usd": 23800.0,
+    "move_pct": 1.57,
+    "funding": "neutral",
+    "outcome": "active",
+    "max_gain_pct": null,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": null,
+    "note": "Ratio 521.1x — 23.9K$ in vs $46 out. Institutional Breakout. AI 75.9%. 2nd signal on ARTX."
   }
 ]
