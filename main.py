@@ -710,8 +710,9 @@ def _ai_assess(sym, exchange, tier, scanner, score,
         verdict = r.get("verdict", "")
         emoji   = r.get("emoji", "⚪")
         warns   = r.get("warnings", [])
+        model   = r.get("model", exchange)
         warn_str = f"\n   ⚠️ _{warns[0]}_" if warns else ""
-        return f"\n🤖 *AI:* {emoji} `{prob}%` · {verdict}{warn_str}\n{'━'*20}"
+        return f"\n🤖 *AI [{model}]:* {emoji} `{prob}%` · {verdict}{warn_str}\n{'━'*20}"
     except Exception:
         return ""
 
