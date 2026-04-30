@@ -222,8 +222,8 @@ def _rule_warnings(s: dict) -> list:
         warns.append("MEXC + ob عالي + ratio كبير → خطر جدار اصطناعي")
     if pos24 >= 60:
         warns.append(f"موقع {pos24:.0f}% من القاع → دخول متأخر")
-    if exchange == "MEXC" and ratio >= 20 and chg < 0:
-        warns.append("Falling-knife: ratio ≥20x + سعر نازل على MEXC")
+    if exchange == "MEXC" and ratio >= 20 and chg < -5.0:
+        warns.append("Falling-knife: ratio ≥20x + سعر نازل >5% على MEXC")
     if score < 7.5:
         warns.append(f"score منخفض ({score}) → إشارة ضعيفة")
     if ob >= 0.93:
