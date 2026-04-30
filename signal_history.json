@@ -5348,5 +5348,30 @@
     "duration_min": null,
     "close_reason": null,
     "note": "AI false negative candidate: 2% from bottom + score 8.5 + ratio 10.1x but AI 30.4% Avoid. MEXC penalty bias."
+  },
+  {
+    "id": "CCDUSDT_0.004578_2026-04-30 18:12:00",
+    "sym": "CCDUSDT",
+    "date": "2026-04-30 18:12:00",
+    "timestamp": 1777573920,
+    "exchange": "MEXC",
+    "tier": "Small",
+    "scanner": "momentum",
+    "market_bias": 0,
+    "price_entry": 0.004578,
+    "ratio": 26.5,
+    "ob_spot": 0.33,
+    "score": 6.7,
+    "pos24": 31.0,
+    "spike": 6.8,
+    "net_usd": 75900.0,
+    "move_pct": 0.57,
+    "funding": "neutral",
+    "outcome": "stoploss",
+    "max_gain_pct": null,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": "institutional_dump",
+    "note": "ob=33% sellers despite ratio 26.5x — classic dump into buy flow. AI correctly avoided (0.0%). Price already -3.4% from Apr 14 signal."
   }
 ]

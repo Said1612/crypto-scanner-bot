@@ -246,6 +246,8 @@ def _rule_warnings(s: dict) -> list:
 
     if exchange == "MEXC" and ob >= 0.88 and ratio >= 10:
         warns.append("MEXC + high ob + large ratio → fake wall risk")
+    if ob < 0.45 and ratio >= 5:
+        warns.append(f"Sellers dominate OB ({ob:.0%}) despite high ratio → institutional dumping")
     if pos24 >= 60:
         warns.append(f"Position {pos24:.0f}% from bottom → late entry")
     if exchange == "MEXC" and ratio >= 20 and chg < -5.0:
