@@ -49,6 +49,15 @@ def api_active():
     signals = load_signals()
     active  = [s for s in signals if s.get("outcome") == "active"]
     active.sort(key=lambda x: x.get("timestamp", 0), reverse=True)
+    # Keep only the latest entry per symbol
+    seen = set()
+    deduped = []
+    for s in active:
+        key = (s.get("sym"), s.get("exchange"))
+        if key not in seen:
+            seen.add(key)
+            deduped.append(s)
+    active = deduped
 
     result = []
     for s in active:
