@@ -127,7 +127,7 @@ class MafioAgent:
         wins  = int(y_arr.sum())
         total = len(y_arr)
         self.trained = True
-        print(f"✅ النموذج جاهز | إشارات: {total} | نجاح: {wins} | خسارة: {total-wins} | دقة CV: {self._cv_acc:.0%}")
+        print(f"✅ Model ready | Signals: {total} | Wins: {wins} | Losses: {total-wins} | CV Acc: {self._cv_acc:.0%}")
 
     # ── Predict ──────────────────────────────────────────────────────────────
     def predict(self, signal: dict) -> dict:
@@ -157,13 +157,13 @@ class MafioAgent:
 
         # confidence tier
         if prob >= 0.72:
-            verdict = "✅ دخول واعد"
+            verdict = "✅ Promising Entry"
             emoji   = "🟢"
         elif prob >= 0.55:
-            verdict = "🟡 دخول بحذر"
+            verdict = "🟡 Cautious Entry"
             emoji   = "🟡"
         else:
-            verdict = "❌ تجنب"
+            verdict = "❌ Avoid"
             emoji   = "🔴"
 
         return {
@@ -184,23 +184,23 @@ class MafioAgent:
         sym   = signal.get("sym", "???")
         lines = [
             "━━━━━━━━━━━━━━━━━━━━",
-            f"🤖 تقييم MAFIO AI — {sym}",
+            f"🤖 MAFIO AI Assessment — {sym}",
             "━━━━━━━━━━━━━━━━━━━━",
-            f"{r['emoji']} احتمال النجاح : {r['prob']}%",
-            f"🎯 التوصية       : {r['verdict']}",
-            f"📐 دقة النموذج   : {r['cv_acc']}% (cross-validation)",
+            f"{r['emoji']} Success Probability : {r['prob']}%",
+            f"🎯 Recommendation     : {r['verdict']}",
+            f"📐 Model Accuracy     : {r['cv_acc']}% (cross-validation)",
             "━━━━━━━━━━━━━━━━━━━━",
         ]
 
         if r["warnings"]:
-            lines.append("⚠️  تحذيرات:")
+            lines.append("⚠️  Warnings:")
             for w in r["warnings"]:
                 lines.append(f"   • {w}")
             lines.append("━━━━━━━━━━━━━━━━━━━━")
 
-        lines.append("🔍 إشارات مشابهة سابقة:")
+        lines.append("🔍 Similar past signals:")
         for s in r["similar"][:3]:
-            gain_str = f"+{s['gain']}%" if s["gain"] else "غير محدد"
+            gain_str = f"+{s['gain']}%" if s["gain"] else "N/A"
             icon = "✅" if s["outcome"] in WIN_OUTCOMES else "❌"
             lines.append(f"   {icon} {s['sym']} | {s['outcome']} | {gain_str} | score {s['score']}")
 
@@ -219,15 +219,15 @@ def _rule_warnings(s: dict) -> list:
     score    = _safe(s.get("score"), 0)
 
     if exchange == "MEXC" and ob >= 0.88 and ratio >= 10:
-        warns.append("MEXC + ob عالي + ratio كبير → خطر جدار اصطناعي")
+        warns.append("MEXC + high ob + large ratio → fake wall risk")
     if pos24 >= 60:
-        warns.append(f"موقع {pos24:.0f}% من القاع → دخول متأخر")
+        warns.append(f"Position {pos24:.0f}% from bottom → late entry")
     if exchange == "MEXC" and ratio >= 20 and chg < -5.0:
-        warns.append("Falling-knife: ratio ≥20x + سعر نازل >5% على MEXC")
+        warns.append("Falling-knife: ratio ≥20x + price falling >5% on MEXC")
     if score < 7.5:
-        warns.append(f"score منخفض ({score}) → إشارة ضعيفة")
+        warns.append(f"Low score ({score}) → weak signal")
     if ob >= 0.93:
-        warns.append(f"ob_spot={ob:.2f} → قرب حد الجدار الاصطناعي (0.95)")
+        warns.append(f"ob_spot={ob:.2f} → near fake wall limit (0.95)")
 
     return warns
 
