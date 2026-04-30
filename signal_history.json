@@ -5298,5 +5298,30 @@
     "duration_min": null,
     "close_reason": null,
     "note": "Ratio 521.1x — 23.9K$ in vs $46 out. Institutional Breakout. AI 75.9%. 2nd signal on ARTX."
+  },
+  {
+    "id": "SWARMSUSDT_0.02571_2026-04-30 17:19:00",
+    "sym": "SWARMSUSDT",
+    "date": "2026-04-30 17:19:00",
+    "timestamp": 1777570740,
+    "exchange": "Binance",
+    "tier": "Small",
+    "scanner": "main",
+    "market_bias": 0,
+    "price_entry": 0.02571,
+    "ratio": 4.3,
+    "ob_spot": 0.73,
+    "score": 6.4,
+    "pos24": 51.0,
+    "spike": 7.4,
+    "net_usd": 20900.0,
+    "move_pct": 0.79,
+    "funding": "long",
+    "outcome": "active",
+    "max_gain_pct": null,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": null,
+    "note": "AI 100% overconfident warning. Score 6.4 low but funding bullish. Borderline pos 51%."
   }
 ]
