@@ -5223,5 +5223,30 @@
     "duration_min": null,
     "close_reason": "stoploss",
     "note": "Signal #4 — MEXC vol explosion, ratio 18.7x, ob 43% sellers, -3% stoploss"
+  },
+  {
+    "id": "ARIAUSDT_0.0582_2026-04-30 15:09:00",
+    "sym": "ARIAUSDT",
+    "date": "2026-04-30 15:09:00",
+    "timestamp": 1777562940,
+    "exchange": "Binance",
+    "tier": "Small",
+    "scanner": "supertrend",
+    "market_bias": 0,
+    "price_entry": 0.0582,
+    "ratio": 1.9,
+    "ob_spot": 0.63,
+    "score": 6.1,
+    "pos24": 45.0,
+    "spike": 6.8,
+    "net_usd": 64600.0,
+    "move_pct": 10.84,
+    "funding": "neutral",
+    "outcome": "success",
+    "max_gain_pct": 9.45,
+    "price_exit": 0.0637,
+    "duration_min": 1,
+    "close_reason": "milestone_5pct",
+    "note": "AI false negative: predicted 16.4% (avoid) but +9.45% in 53s. Supertrend Binance score 6.1 still works."
   }
 ]
