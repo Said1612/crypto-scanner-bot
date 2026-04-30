@@ -5098,5 +5098,30 @@
     "duration_min": null,
     "close_reason": "historical",
     "note": "Signal #1 — Score 10/10, Whale Action, Binance, +18% confirmed"
+  },
+  {
+    "id": "CLUSDT_89.05_2026-04-21 20:18:00",
+    "sym": "CLUSDT",
+    "date": "2026-04-21 20:18:00",
+    "timestamp": 1776802680,
+    "exchange": "Binance",
+    "tier": "Mid",
+    "scanner": "supertrend",
+    "market_bias": 0,
+    "price_entry": 89.05,
+    "ratio": 1.9,
+    "ob_spot": 0.64,
+    "score": 6.5,
+    "pos24": 51.0,
+    "spike": 2.0,
+    "net_usd": 1200000.0,
+    "move_pct": -1.58,
+    "funding": "neutral",
+    "outcome": "success",
+    "max_gain_pct": 36.0,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": "historical",
+    "note": "Signal #2 — Supertrend Breakout, Binance, net +1.2M$, +36% in 9 days"
   }
 ]
