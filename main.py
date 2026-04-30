@@ -1598,6 +1598,11 @@ def _check(sym, ticker, interval):
 
     # ── Step 3: Order book imbalance (spot 70% + futures 30%) ────────────
     ob_spot  = fetch_ob_imbalance(sym, base_url, levels=20)
+    # CCD pattern: sellers dominate OB (ob<45%) despite high ratio = dumping into buy flow
+    # momentum_bypass was triggered by ratio alone — cancel it when OB clearly shows sellers
+    if momentum_bypass and ob_spot < 0.45:
+        momentum_bypass = False
+        log.debug("MOMENTUM_BYPASS cancelled %s ob=%.0f%% (seller-dominated OB)", sym, ob_spot * 100)
     # ob_sellers threshold: 60% fixed — all winners had ≥60% bids (REPAI=60%, BLINKY=68%)
     # BEAT=46% and RIVER=48% were losers — sub-60% bids = no real buyer conviction
     _ob_min_spot = 0.60
