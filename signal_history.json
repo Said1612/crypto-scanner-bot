@@ -5073,5 +5073,30 @@
     "duration_min": 143,
     "close_reason": "pump_and_dump",
     "note": "P&D confirmed: pumped to 0.007991 (+9.4%) then dumped to 0.006904 (-5.4% from entry). ob_spot=0.95 on MEXC = fake wall. Confirms filter should be >= 0.95 not > 0.95"
+  },
+  {
+    "id": "BLUAIUSDT_0.011404_2026-04-29 19:44:00",
+    "sym": "BLUAIUSDT",
+    "date": "2026-04-29 19:44:00",
+    "timestamp": 1777493040,
+    "exchange": "Binance",
+    "tier": "Small",
+    "scanner": "moonshot",
+    "market_bias": 0,
+    "price_entry": 0.011404,
+    "ratio": 5.1,
+    "ob_spot": 0.90,
+    "score": 10.0,
+    "pos24": 20.0,
+    "spike": 2.4,
+    "net_usd": 63200.0,
+    "move_pct": 2.53,
+    "funding": "long",
+    "outcome": "success",
+    "max_gain_pct": 18.0,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": "historical",
+    "note": "Signal #1 — Score 10/10, Whale Action, Binance, +18% confirmed"
   }
 ]
