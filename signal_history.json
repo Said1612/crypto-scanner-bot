@@ -5148,5 +5148,30 @@
     "duration_min": null,
     "close_reason": "historical",
     "note": "Signal #3 — Supertrend Breakout, Binance, net +821K$, +23% in 9 days"
+  },
+  {
+    "id": "GTUSDT_0.074_2026-04-29 16:37:00",
+    "sym": "GTUSDT",
+    "date": "2026-04-29 16:37:00",
+    "timestamp": 1777481820,
+    "exchange": "MEXC",
+    "tier": "Small",
+    "scanner": "momentum",
+    "market_bias": 0,
+    "price_entry": 0.074,
+    "ratio": 7.7,
+    "ob_spot": 0.81,
+    "score": 7.6,
+    "pos24": 74.0,
+    "spike": 4.4,
+    "net_usd": 91200.0,
+    "move_pct": 21.67,
+    "funding": "neutral",
+    "outcome": "reversal",
+    "max_gain_pct": 18.0,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": "pump_and_dump",
+    "note": "Late entry: already +21.67% 1h move + pos 74% from bottom. Pumped +18% then crashed >50%. Classic FOMO trap."
   }
 ]
