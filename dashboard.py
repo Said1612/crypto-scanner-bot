@@ -95,17 +95,20 @@ def api_all():
         entry    = s.get("price_entry")
         outcome  = s.get("outcome", "active")
 
-        # Fetch live price for still-active signals
-        current = None
-        chg     = s.get("max_gain_pct")
+        # For active signals: fetch live price and compute current change
+        # For closed signals: use stored max_gain_pct and price_exit
+        current  = None
+        max_gain = s.get("max_gain_pct")
         if outcome == "active":
             current = get_price(sym, exchange)
             if entry and current:
-                chg = round((current - entry) / entry * 100, 2)
+                max_gain = round((current - entry) / entry * 100, 2)
+        else:
+            current = s.get("price_exit")
 
         result.append({
             "sym": sym, "exchange": exchange, "entry": entry,
-            "current": current, "change": chg,
+            "current": current, "max_gain": max_gain,
             "score": s.get("score"), "scanner": s.get("scanner"),
             "outcome": outcome, "date": s.get("date", ""),
         })
@@ -314,8 +317,8 @@ tr:hover td{background:#161b22}
 
 <div id="sec-all" class="section">
   <table><thead><tr>
-    <th>Symbol</th><th>Exchange</th><th>Entry</th><th>Price / Exit</th>
-    <th>Change</th><th>Score</th><th>Scanner</th><th>Status</th><th>Date</th>
+    <th>Symbol</th><th>Exchange</th><th>Entry</th><th>Max Gain %</th>
+    <th>Current</th><th>Score</th><th>Scanner</th><th>Status</th><th>Date</th>
   </tr></thead><tbody id="tbl-all"></tbody></table>
 </div>
 
@@ -407,12 +410,14 @@ async function loadAll(){
   tb.innerHTML=rows.map(s=>{
     const xbadge=s.exchange==='Binance'?'b-binance':'b-mexc';
     const out=s.outcome||'active';
+    const mg=s.max_gain;
+    const mgStr=mg===null||mg===undefined?'—':(mg>=0?`<span class="green"><strong>+${mg}%</strong></span>`:`<span class="red"><strong>${mg}%</strong></span>`);
     return`<tr>
       <td><strong>${s.sym.replace('USDT','')}</strong></td>
       <td><span class="badge ${xbadge}">${s.exchange}</span></td>
       <td>${fmtPrice(s.entry)}</td>
+      <td>${mgStr}</td>
       <td>${fmtPrice(s.current)}</td>
-      <td>${fmtChg(s.change)}</td>
       <td>${s.score||'—'}</td>
       <td>${s.scanner||'—'}</td>
       <td><span class="badge b-${out}">${out}</span></td>
