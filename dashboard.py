@@ -128,9 +128,15 @@ def api_all():
         if entry and current and max_gain is None:
             max_gain = round((current - entry) / entry * 100, 2)
 
+        # Peak price = entry × (1 + max_gain/100)
+        peak_price = None
+        if entry and max_gain is not None:
+            peak_price = round(entry * (1 + max_gain / 100), 8)
+
         result.append({
             "sym": sym, "exchange": exchange, "entry": entry,
-            "current": current, "max_gain": max_gain,
+            "peak_price": peak_price, "max_gain": max_gain,
+            "current": current,
             "score": s.get("score"), "scanner": s.get("scanner"),
             "outcome": outcome, "date": s.get("date", ""),
         })
@@ -339,8 +345,8 @@ tr:hover td{background:#161b22}
 
 <div id="sec-all" class="section">
   <table><thead><tr>
-    <th>Symbol</th><th>Exchange</th><th>Entry</th><th>Max Gain %</th>
-    <th>Current</th><th>Score</th><th>Scanner</th><th>Status</th><th>Date</th>
+    <th>Symbol</th><th>Exchange</th><th>Entry</th><th>Peak Price</th>
+    <th>Max Gain %</th><th>Current</th><th>Score</th><th>Status</th><th>Date</th>
   </tr></thead><tbody id="tbl-all"></tbody></table>
 </div>
 
@@ -438,10 +444,10 @@ async function loadAll(){
       <td><strong>${s.sym.replace('USDT','')}</strong></td>
       <td><span class="badge ${xbadge}">${s.exchange}</span></td>
       <td>${fmtPrice(s.entry)}</td>
+      <td><span class="yellow">${fmtPrice(s.peak_price)}</span></td>
       <td>${mgStr}</td>
       <td>${fmtPrice(s.current)}</td>
       <td>${s.score||'—'}</td>
-      <td>${s.scanner||'—'}</td>
       <td><span class="badge b-${out}">${out}</span></td>
       <td>${fmtDate(s.date)}</td>
     </tr>`;
