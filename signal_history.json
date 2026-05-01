@@ -5298,5 +5298,30 @@
     "duration_min": null,
     "close_reason": "institutional_dump",
     "note": "ob=33% sellers despite ratio 26.5x — classic dump into buy flow. AI correctly avoided (0.0%). Price already -3.4% from Apr 14 signal."
+  },
+  {
+    "id": "SPORTFUNUSDT_0.04681_2026-04-29 14:13:00",
+    "sym": "SPORTFUNUSDT",
+    "date": "2026-04-29 14:13:00",
+    "timestamp": 1777471980,
+    "exchange": "Binance",
+    "tier": "Small",
+    "scanner": "scalp",
+    "market_bias": 0,
+    "price_entry": 0.04681,
+    "ratio": 1.9,
+    "ob_spot": 0.58,
+    "score": 7.6,
+    "pos24": 69.0,
+    "spike": 7.0,
+    "net_usd": 27000.0,
+    "move_pct": 2.11,
+    "funding": "neutral",
+    "outcome": "stoploss",
+    "max_gain_pct": -8.46,
+    "price_exit": 0.04285,
+    "duration_min": null,
+    "close_reason": "stoploss",
+    "note": "position 69% from bottom — late entry, dropped -8.5%"
   }
 ]
