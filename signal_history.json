@@ -5168,7 +5168,7 @@
     "move_pct": 10.84,
     "funding": "neutral",
     "outcome": "success",
-    "max_gain_pct": 9.45,
+    "max_gain_pct": 11.68,
     "price_exit": 0.0637,
     "duration_min": 1,
     "close_reason": "milestone_5pct",
