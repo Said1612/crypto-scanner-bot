@@ -1623,7 +1623,7 @@ def _check(sym, ticker, interval):
     absorption = (net >= net_min * 3 and ob_spot >= 0.55)
     # volume_explosion bypass: only when ob >= 0.55 (RAY=59% ✅, BANK=48% ❌)
     # spike 16x with 48% bids = selling INTO the volume, not accumulation
-    _vol_exp_ob_ok = volume_explosion and ob_spot >= 0.55
+    _vol_exp_ob_ok = volume_explosion and ob_spot >= 0.50
     if ob_spot < _ob_min_spot and not absorption and not is_moonshot and not momentum_bypass and not _vol_exp_ob_ok:
         _rej("ob_sellers"); return
     if exchange == "Binance":
