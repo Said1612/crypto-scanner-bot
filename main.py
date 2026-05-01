@@ -713,12 +713,16 @@ def _ai_assess(sym, exchange, tier, scanner, score,
         model   = r.get("model", exchange)
         warn_str = f"\n   ⚠️ _{warns[0]}_" if warns else ""
         text = f"\n🤖 *AI [{model}]:* {emoji} `{prob}%` · {verdict}{warn_str}\n{'━'*20}"
-        # Block only when AI very low AND sellers clearly dominate OB (CCD/dump pattern)
-        # Avoid blocking signals like ARIA (low score but real breakout)
-        blocked = (prob < 40 and ob_spot < 0.45)
+        # Block condition 1: extreme avoid regardless of OB (LA pattern: 2.3% → stoploss in 7m)
+        # ARIA was 16.4% and went +9.45% — keep 15% threshold to allow real breakouts
+        extreme_avoid = prob < 15
+        # Block condition 2: low AI + sellers dominate OB (CCD/dump pattern)
+        dump_pattern  = (prob < 40 and ob_spot < 0.45)
+        blocked = extreme_avoid or dump_pattern
         if blocked:
-            log.info("AI_BLOCK %s prob=%.1f%% ob=%.0f%% (AI<40%% + sellers dominate)",
-                     sym, prob, ob_spot * 100)
+            reason = "AI<15%% extreme avoid" if extreme_avoid else "AI<40%% + sellers dominate"
+            log.info("AI_BLOCK %s prob=%.1f%% ob=%.0f%% (%s)",
+                     sym, prob, ob_spot * 100, reason)
         return text, blocked
     except Exception:
         return "", False
