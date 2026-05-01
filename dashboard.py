@@ -109,7 +109,10 @@ def api_active():
 @app.route("/api/all")
 def api_all():
     signals = load_signals()
-    signals_sorted = sorted(signals, key=lambda x: x.get("timestamp", 0), reverse=True)
+    # Sort by max_gain_pct descending — best performers first
+    signals_sorted = sorted(signals,
+                            key=lambda x: x.get("max_gain_pct") or 0,
+                            reverse=True)
 
     result = []
     for s in signals_sorted[:200]:
