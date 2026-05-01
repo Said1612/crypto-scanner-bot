@@ -1800,7 +1800,11 @@ def _check(sym, ticker, interval):
         "is_flash":   is_flash,
         "sig_msg_id": sig_msg_id,
     }
-    _db_add(sym, price, exchange, tier["name"], "main",
+    _scanner_type = ("moonshot" if is_moonshot
+                     else "volume_explosion" if volume_explosion
+                     else "momentum" if momentum_bypass
+                     else "main")
+    _db_add(sym, price, exchange, tier["name"], _scanner_type,
             ratio, ob_spot, score, pos24, spike, net, move, funding_label)
     save_state()
 
