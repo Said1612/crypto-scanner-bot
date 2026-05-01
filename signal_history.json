@@ -5323,5 +5323,30 @@
     "duration_min": null,
     "close_reason": "stoploss",
     "note": "position 69% from bottom — late entry, dropped -8.5%"
+  },
+  {
+    "id": "AIOUSDT_0.1123_2026-05-01 13:13:00",
+    "sym": "AIOUSDT",
+    "date": "2026-05-01 13:13:00",
+    "timestamp": 1777641180,
+    "exchange": "Binance",
+    "tier": "Small",
+    "scanner": "volume_explosion",
+    "market_bias": 0,
+    "price_entry": 0.1123,
+    "ratio": 4.9,
+    "ob_spot": 0.76,
+    "score": 8.9,
+    "pos24": 50.0,
+    "spike": 13.2,
+    "net_usd": 23200.0,
+    "move_pct": 1.03,
+    "funding": "neutral",
+    "outcome": "active",
+    "max_gain_pct": null,
+    "price_exit": null,
+    "duration_min": null,
+    "close_reason": null,
+    "note": "AI Binance 81.7% Promising Entry"
   }
 ]
