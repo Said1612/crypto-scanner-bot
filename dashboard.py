@@ -109,26 +109,19 @@ def api_active():
 @app.route("/api/all")
 def api_all():
     signals = load_signals()
-    # Sort by max_gain_pct descending — best performers first
-    signals_sorted = sorted(signals,
-                            key=lambda x: x.get("max_gain_pct") or 0,
-                            reverse=True)
+    result  = []
 
-    result = []
-    for s in signals_sorted[:200]:
+    for s in signals[:200]:
         sym      = s.get("sym", "")
         exchange = s.get("exchange", "")
         entry    = s.get("price_entry")
         outcome  = s.get("outcome", "active")
 
-        # Always show live current price from bulk cache
         current  = get_price(sym)
         max_gain = s.get("max_gain_pct")
-        # Recompute max_gain from live price if not stored
         if entry and current and max_gain is None:
             max_gain = round((current - entry) / entry * 100, 2)
 
-        # Peak price = entry × (1 + max_gain/100)
         peak_price = None
         if entry and max_gain is not None:
             peak_price = round(entry * (1 + max_gain / 100), 8)
@@ -140,6 +133,10 @@ def api_all():
             "score": s.get("score"), "scanner": s.get("scanner"),
             "outcome": outcome, "date": s.get("date", ""),
         })
+
+    # Sort AFTER computing live max_gain — best performers first
+    result.sort(key=lambda x: x.get("max_gain") if x.get("max_gain") is not None else -9999,
+                reverse=True)
     return jsonify(result)
 
 
