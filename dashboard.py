@@ -226,37 +226,39 @@ def _send_telegram(text: str):
 
 
 def _midnight_report():
-    signals   = load_signals()
-    today_str = date.today().isoformat()
-    today     = [s for s in signals if (s.get("date") or "").startswith(today_str)]
+    from datetime import timedelta
+    signals      = load_signals()
+    # Report on YESTERDAY's signals — midnight fires at start of new day
+    yesterday    = (date.today() - timedelta(days=1)).isoformat()
+    day_signals  = [s for s in signals if (s.get("date") or "").startswith(yesterday)]
 
-    wins    = [s for s in today if s.get("outcome") in WIN_OUTCOMES]
-    losses  = [s for s in today if s.get("outcome") in LOSS_OUTCOMES]
-    active  = [s for s in today if s.get("outcome") == "active"]
+    wins    = [s for s in day_signals if s.get("outcome") in WIN_OUTCOMES]
+    losses  = [s for s in day_signals if s.get("outcome") in LOSS_OUTCOMES]
+    active  = [s for s in day_signals if s.get("outcome") == "active"]
     total   = len(wins) + len(losses)
     wr      = round(len(wins) / total * 100, 1) if total else 0
 
-    best = max(today, key=lambda x: x.get("max_gain_pct") or 0, default=None)
+    best = max(day_signals, key=lambda x: x.get("max_gain_pct") or 0, default=None)
     worst = min(
-        [s for s in today if s.get("max_gain_pct") is not None],
+        [s for s in day_signals if s.get("max_gain_pct") is not None],
         key=lambda x: x["max_gain_pct"],
         default=None,
     )
 
     lines = [
-        f"📊 *MAFIO Daily Report — {today_str}*",
+        f"📊 *MAFIO Daily Report — {yesterday}*",
         "━━━━━━━━━━━━━━━━━━━━",
-        f"📡 Signals Today : *{len(today)}*",
-        f"✅ Wins          : *{len(wins)}*",
-        f"❌ Losses        : *{len(losses)}*",
-        f"🟡 Still Active  : *{len(active)}*",
-        f"📈 Win Rate      : *{wr}%*",
+        f"📡 Signals : *{len(day_signals)}*",
+        f"✅ Wins    : *{len(wins)}*",
+        f"❌ Losses  : *{len(losses)}*",
+        f"🟡 Active  : *{len(active)}*",
+        f"📈 Win Rate: *{wr}%*",
         "━━━━━━━━━━━━━━━━━━━━",
     ]
     if best and best.get("max_gain_pct"):
-        lines.append(f"🏆 Best  : *{best['sym']}* +{best['max_gain_pct']}%")
+        lines.append(f"🏆 Best  : *{best['sym'].replace('USDT','')}* +{best['max_gain_pct']}%")
     if worst and worst.get("max_gain_pct") is not None:
-        lines.append(f"💀 Worst : *{worst['sym']}* {worst['max_gain_pct']}%")
+        lines.append(f"💀 Worst : *{worst['sym'].replace('USDT','')}* {worst['max_gain_pct']}%")
     lines.append("━━━━━━━━━━━━━━━━━━━━")
 
     _send_telegram("\n".join(lines))
