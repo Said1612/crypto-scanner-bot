@@ -27,20 +27,43 @@ LOSS_OUTCOMES = {"stoploss", "reversal", "timeout"}
 
 app = Flask(__name__)
 
+# ── Price cache — refreshed every 60s via bulk fetch ─────────────────────────
+_price_cache: dict = {}
+_cache_ts: float   = 0.0
+_CACHE_TTL          = 60  # seconds
+
+
+def _refresh_prices():
+    global _price_cache, _cache_ts
+    prices = {}
+    try:
+        r = requests.get("https://api.binance.com/api/v3/ticker/price", timeout=10)
+        for t in r.json():
+            prices[t["symbol"]] = float(t["price"])
+    except Exception:
+        pass
+    try:
+        r = requests.get("https://api.mexc.com/api/v3/ticker/price", timeout=10)
+        for t in r.json():
+            prices[t["symbol"]] = float(t["price"])
+    except Exception:
+        pass
+    if prices:
+        _price_cache = prices
+        _cache_ts    = time.time()
+
+
+def get_price(sym: str, exchange: str = "") -> float | None:
+    if time.time() - _cache_ts > _CACHE_TTL:
+        _refresh_prices()
+    return _price_cache.get(sym)
+
+
 # ── Data helpers ──────────────────────────────────────────────────────────────
 
 def load_signals():
     with open(DATA_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
-
-
-def get_price(sym: str, exchange: str) -> float | None:
-    try:
-        url = BINANCE_API if exchange == "Binance" else MEXC_API
-        r = requests.get(url, params={"symbol": sym}, timeout=5)
-        return float(r.json()["price"])
-    except Exception:
-        return None
 
 
 # ── API routes ────────────────────────────────────────────────────────────────
@@ -95,16 +118,12 @@ def api_all():
         entry    = s.get("price_entry")
         outcome  = s.get("outcome", "active")
 
-        # For active signals: fetch live price and compute current change
-        # For closed signals: use stored max_gain_pct and price_exit
-        current  = None
+        # Always show live current price from bulk cache
+        current  = get_price(sym)
         max_gain = s.get("max_gain_pct")
-        if outcome == "active":
-            current = get_price(sym, exchange)
-            if entry and current:
-                max_gain = round((current - entry) / entry * 100, 2)
-        else:
-            current = s.get("price_exit")
+        # Recompute max_gain from live price if not stored
+        if entry and current and max_gain is None:
+            max_gain = round((current - entry) / entry * 100, 2)
 
         result.append({
             "sym": sym, "exchange": exchange, "entry": entry,
