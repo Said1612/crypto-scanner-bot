@@ -3968,11 +3968,11 @@
     "move_pct": 0.8,
     "funding": "Neutral",
     "outcome": "reversal",
-    "max_gain_pct": -2.5,
+    "max_gain_pct": -1.84,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
-    "note": "XLM Binance — signal #1 of current session"
+    "note": "current $0.1598 (-1.84%) — slight decline"
   },
   {
     "id": "CHIPUSDT_0.03177_2026-04-21 00:53:00",
@@ -4693,11 +4693,11 @@
     "move_pct": -4.55,
     "funding": "neutral",
     "outcome": "reversal",
-    "max_gain_pct": -3.4,
+    "max_gain_pct": -7.28,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
-    "note": null
+    "note": "current $0.03148 (-7.28%) — continued decline"
   },
   {
     "id": "SKLUSDT_0.00696_2026-04-27 19:18:00",
@@ -4743,11 +4743,11 @@
     "move_pct": 1.24,
     "funding": "neutral",
     "outcome": "partial",
-    "max_gain_pct": 2.3,
+    "max_gain_pct": 2.79,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
-    "note": null
+    "note": "current $0.996 (+2.79%) — slow but positive"
   },
   {
     "id": "BANKUSDT_0.0344_2026-04-28 09:36:00",
@@ -4768,11 +4768,11 @@
     "move_pct": 3.6,
     "funding": "neutral",
     "outcome": "stoploss",
-    "max_gain_pct": -7.0,
+    "max_gain_pct": -2.62,
     "price_exit": null,
     "duration_min": null,
     "close_reason": "stoploss",
-    "note": null
+    "note": "current $0.0335 (-2.62%) — recovery from -7%"
   },
   {
     "id": "BBUSDT_0.0291_2026-04-28 10:47:00",
@@ -4844,7 +4844,7 @@
     "funding": "neutral",
     "outcome": "stoploss",
     "max_gain_pct": 8.77,
-    "price_exit": 0.01910,
+    "price_exit": 0.0191,
     "duration_min": null,
     "close_reason": "stoploss",
     "note": "Stoploss alert then recovered to +8.77% ($0.01910)"
@@ -4967,12 +4967,12 @@
     "net_usd": 207800.0,
     "move_pct": 0.71,
     "funding": "neutral",
-    "outcome": "active",
-    "max_gain_pct": null,
+    "outcome": "partial",
+    "max_gain_pct": 6.39,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
-    "note": "Signal #8 — Bullish Flow, 85% bids, +207.8K net inflow"
+    "note": "current $37.32 (+6.39%) — gradual rise"
   },
   {
     "id": "ZEUSUSDT_0.007303_2026-04-29 10:36:00",
@@ -5118,11 +5118,11 @@
     "move_pct": 0.89,
     "funding": "neutral",
     "outcome": "stoploss",
-    "max_gain_pct": -5.0,
+    "max_gain_pct": -1.77,
     "price_exit": null,
     "duration_min": null,
     "close_reason": "stoploss",
-    "note": "Signal #2 — -5% stoploss"
+    "note": "current $0.00776 (-1.77%) — recovery from -5%"
   },
   {
     "id": "CCDUSDT_0.004696_2026-04-29 16:45:00",
@@ -5408,7 +5408,7 @@
     "tier": "Small",
     "scanner": "momentum",
     "market_bias": 0,
-    "price_entry": 0.011380,
+    "price_entry": 0.01138,
     "ratio": 67.6,
     "ob_spot": 0.61,
     "score": 6.3,
@@ -5433,7 +5433,7 @@
     "tier": "Mid",
     "scanner": "volume_explosion",
     "market_bias": 0,
-    "price_entry": 0.066900,
+    "price_entry": 0.0669,
     "ratio": 3.4,
     "ob_spot": 0.55,
     "score": 7.2,
@@ -5543,11 +5543,11 @@
     "move_pct": -0.07,
     "funding": "neutral",
     "outcome": "active",
-    "max_gain_pct": null,
+    "max_gain_pct": 0.0,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
-    "note": "AI Binance 100% · pos3% ideal entry · Quiet Accumulation"
+    "note": "current $68.94 (0%) — flat after 3 days. AI 100%"
   },
   {
     "id": "AVAUSDT_0.2637_2026-05-01 03:28:00",
@@ -5583,9 +5583,9 @@
     "tier": "Small",
     "scanner": "momentum",
     "market_bias": 0,
-    "price_entry": 0.018200,
+    "price_entry": 0.0182,
     "ratio": 6.7,
-    "ob_spot": 0.70,
+    "ob_spot": 0.7,
     "score": 8.2,
     "pos24": 14.0,
     "spike": 5.1,
@@ -5633,7 +5633,7 @@
     "tier": "Small",
     "scanner": "main",
     "market_bias": 0,
-    "price_entry": 0.018130,
+    "price_entry": 0.01813,
     "ratio": 4.7,
     "ob_spot": 0.58,
     "score": 6.0,
@@ -5658,7 +5658,7 @@
     "tier": "Small",
     "scanner": "volume_explosion",
     "market_bias": 0,
-    "price_entry": 0.017630,
+    "price_entry": 0.01763,
     "ratio": 3.0,
     "ob_spot": 0.89,
     "score": 6.9,
@@ -5683,7 +5683,7 @@
     "tier": "Small",
     "scanner": "quiet_accum",
     "market_bias": 0,
-    "price_entry": 0.017070,
+    "price_entry": 0.01707,
     "ratio": 9.3,
     "ob_spot": 0.63,
     "score": 7.8,
@@ -5708,7 +5708,7 @@
     "tier": "Small",
     "scanner": "quiet_accum",
     "market_bias": 0,
-    "price_entry": 0.016510,
+    "price_entry": 0.01651,
     "ratio": 3.5,
     "ob_spot": 0.65,
     "score": 7.8,
