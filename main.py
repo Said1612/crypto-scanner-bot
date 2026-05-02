@@ -333,6 +333,23 @@ def _db_add(sym, price, exchange, tier_name, scanner,
     })
     _save_signal_db()
 
+def _db_coin_fatigue(sym, days: int = 7, min_signals: int = 2, min_gain: float = 5.0) -> bool:
+    """
+    Returns True if the coin is 'fatigued':
+    - 2+ signals in the last `days` days AND best max_gain < min_gain%
+    Prevents re-signaling on coins that keep triggering without breaking out (SXT/BTW pattern).
+    """
+    cutoff = time.time() - days * 86400
+    recent = [
+        r for r in _signal_db
+        if r.get("sym") == sym and (r.get("timestamp") or 0) >= cutoff
+    ]
+    if len(recent) < min_signals:
+        return False
+    best = max((r.get("max_gain_pct") or 0.0) for r in recent)
+    return best < min_gain
+
+
 def _db_close(sym, outcome, max_gain, price_exit, duration_min, reason):
     """Update outcome when a signal closes (stop-loss / timeout / expired)."""
     for rec in reversed(_signal_db):
@@ -1311,6 +1328,11 @@ def _check(sym, ticker, interval):
     if change > _max_pump or range_pump > 200.0:
         _rej("max_pump"); return
     if now - alerted.get(sym, 0) < COOLDOWN: _rej("cooldown"); return
+
+    # Coin fatigue — skip if 2+ signals in last 7 days with no gain ≥ 5%
+    if _db_coin_fatigue(sym):
+        log.info("COIN_FATIGUE %s — 2+ signals in 7d with best_gain<5%%", sym)
+        _rej("coin_fatigue"); return
 
     # ── Sector Momentum detection (pre-klines) ────────────────────────────
     # AXS/APE/ALICE gaming rotation: coins pump gradually over 6h+ as a sector.
