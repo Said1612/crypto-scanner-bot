@@ -1329,11 +1329,6 @@ def _check(sym, ticker, interval):
         _rej("max_pump"); return
     if now - alerted.get(sym, 0) < COOLDOWN: _rej("cooldown"); return
 
-    # Coin fatigue — skip if 2+ signals in last 7 days with no gain ≥ 5%
-    if _db_coin_fatigue(sym):
-        log.info("COIN_FATIGUE %s — 2+ signals in 7d with best_gain<5%%", sym)
-        _rej("coin_fatigue"); return
-
     # ── Sector Momentum detection (pre-klines) ────────────────────────────
     # AXS/APE/ALICE gaming rotation: coins pump gradually over 6h+ as a sector.
     # Each 1h kline looks "flat" → low_move blocks them. But 24h trend is strong.
@@ -1557,6 +1552,12 @@ def _check(sym, ticker, interval):
     _abs_net_floor = 5_000.0 if exchange == "Binance" else 1_500.0
     if net < _abs_net_floor:
         _rej("noise_net"); return
+
+    # Coin fatigue — skip if 2+ signals in last 7 days with no gain ≥ 5%
+    # Exception: net > $300K = institutional accumulation (NIGHT pattern) → allow re-signal
+    if _db_coin_fatigue(sym) and net < 300_000:
+        log.info("COIN_FATIGUE %s — 2+ signals in 7d best_gain<5%% net=%.0f$", sym, net)
+        _rej("coin_fatigue"); return
 
     # ── Wash Trading guard (MEXC only) ────────────────────────────────────
     # OSHI pattern: 60min flow=$665K / vol_24h=$676K = 98% → entire day in one hour
