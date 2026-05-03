@@ -2500,8 +2500,8 @@ def scan_sleeping_giant(all_t):
             prev_ratio = prev_vol / avg_1m_vol
 
             # Primary: last completed candle ≥ 20x average 1m volume
-            # Secondary: previous candle ≥ 3x (rising trend, not isolated noise)
-            if last_ratio < 20.0 or prev_ratio < 3.0:
+            # Secondary: previous candle ≥ 1.5x (PARTI pattern: flat then single explosion)
+            if last_ratio < 20.0 or prev_ratio < 1.5:
                 continue
 
             # Price move in last candle: started (≥ 0.05%) but not done (≤ 6%)
