@@ -494,4 +494,4 @@ if __name__ == "__main__":
     t = threading.Thread(target=_scheduler, daemon=True)
     t.start()
     print("🚀 Dashboard running at http://0.0.0.0:8080")
-    app.run(host="0.0.0.0", port=8080, debug=False)
+    app.run(host="127.0.0.1", port=8080, debug=False)
