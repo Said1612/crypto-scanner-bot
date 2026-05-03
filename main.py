@@ -68,7 +68,9 @@ SIGNAL_SL_PCT    = -5.0   # stop-loss: exit tracking if -5% below entry
 SIGNAL_DB        = "signal_history.json"  # ML training data — append only, never reset
 
 STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM",
-                  "XUSD","RLUSD","BFUSD","U"}   # v15.3: added XUSD/RLUSD/BFUSD/U (fake moonshots via stablecoin volume)
+                  "XUSD","RLUSD","BFUSD","U",
+                  "EUR","GBP","AUD","JPY","CHF","CAD","TRY","BRL","RUB","KRW","CNY","HKD","SGD","AED","SAR","MXN","PLN","SEK","NOK","DKK",
+                  "PAXG","XAUT","OURIEL"}
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
 # Coins to skip permanently: delisted, suspended, or confirmed manipulation-prone
 BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA",
