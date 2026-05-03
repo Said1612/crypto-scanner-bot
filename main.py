@@ -1601,6 +1601,22 @@ def _check(sym, ticker, interval):
     # net > 0 replaced by net > _abs_net_floor (already enforced above — but redundant safety)
     volume_explosion = (spike >= 10.0 and pos24 < 0.75 and net > _abs_net_floor)
 
+    # ── Net Flow Intensity: net relative to coin size ────────────────────
+    # Problem: same $20K net flow means nothing on QNT ($20M/day) but is huge on XNY ($650K/day)
+    # Formula: (net scaled to 1h) / (vol_24h / 24) → how many "normal hours" of buying
+    # Examples from real signals: XNY=0.5x(+25%), BZ=2.5x(+23%), CL=2.9x(+36%), QNT=0.02x(stagnant)
+    _agg_min      = 60 if interval in ("60m", "1h") else 10
+    _net_1h       = net * (60.0 / _agg_min)                          # scale to 1h equivalent
+    _hourly_vol   = vol_24h / 24.0
+    net_intensity = _net_1h / _hourly_vol if _hourly_vol > 0 else 0
+
+    # Block signals where net flow is negligible vs coin size — won't explode fast
+    # Exempt: volume_explosion (spike≥10x always real) and moonshots (already strong)
+    if net_intensity < 0.05 and not volume_explosion and not is_moonshot:
+        log.info("LOW_INTENSITY %s intensity=%.3fx net1h=%.0f$ vol_24h=%.0f$",
+                 sym, net_intensity, _net_1h, vol_24h)
+        _rej("low_intensity"); return
+
     # ── Volume Absorption filter ────────────────────────────────────────
     # High spike + tiny price move = possible distribution (smart money selling).
     # BUT: threshold must match the interval — 1m candles naturally move less.
@@ -1734,6 +1750,14 @@ def _check(sym, ticker, interval):
     if ticker.get("futures_only") and net > 0:
         score = min(10.0, round(score + 1.5, 1))
         log.debug("FUTURES_BONUS %s score→%.1f (net=%s)", sym, score, _fv(net))
+
+    # Net Intensity bonus: high flow-to-size ratio = coin more likely to explode fast
+    # BZ(2.5x→+23%) CL(2.9x→+36%) NIGHT(4.8x) get up to +1.5 pts vs QNT(0.02x) gets 0
+    _intensity_bonus = min(1.5, net_intensity * 0.4)   # 0→0, 0.5x→+0.2, 2.5x→+1.0, 3.75x→+1.5
+    if _intensity_bonus >= 0.1:
+        score = min(10.0, round(score + _intensity_bonus, 1))
+        log.debug("INTENSITY_BONUS %s +%.1f (intensity=%.2fx) score→%.1f",
+                  sym, _intensity_bonus, net_intensity, score)
 
     # Score bonus 1 — Volume Weighting (spike ≥ 30x):
     # GIGGLE/IN pattern: extreme volume = real demand even if OB looks thin
