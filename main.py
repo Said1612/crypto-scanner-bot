@@ -1002,16 +1002,16 @@ _RANK_EMOJIS = ["🥇","🥈","🥉","4️⃣","5️⃣","6️⃣","7️⃣","8�
 
 
 def send_daily_report(reset=True):
-    """Sends the daily performance report (Wolf Flow format).
+    """Sends the daily performance report — shows ALL signals sent, sorted by gain.
     reset=True  → automatic midnight report (clears data for next day)
     reset=False → on-demand /report command (keeps data intact)
     """
     global daily_results, daily_diag
     now      = datetime.now(timezone.utc)
-    date     = now.strftime("%d %b %Y")
+    date_str = now.strftime("%d %b %Y")
     time_str = now.strftime("%H:%M")
 
-    # ── Compile all entries (active tracking + completed) ────────────────
+    # ── Compile all entries (active tracking + completed today) ──────────
     all_entries = []
     for sym, info in tracking.items():
         all_entries.append({
@@ -1030,72 +1030,63 @@ def send_daily_report(reset=True):
     total     = len(all_entries)
     wins      = [e for e in all_entries if e["success"]]
     losses    = [e for e in all_entries if not e["success"]]
+    active_c  = [e for e in all_entries if e.get("active")]
     avg_pk    = sum(e["max"] for e in all_entries) / total if total else 0.0
-    total_pct = sum(e["max"] for e in wins)
+    win_pct   = sum(e["max"] for e in wins)
 
-    # ── Part 1: Daily Symbol Report ──────────────────────────────────────
-    SHOW_MAX      = 15
-    wins_sorted   = sorted(wins, key=lambda x: -x["max"])
-    shown         = wins_sorted[:SHOW_MAX]
-    remaining     = total - len(shown)
+    # Sort ALL entries: best gain first
+    all_sorted = sorted(all_entries, key=lambda x: -x["max"])
 
-    lines1 = [
+    # ── Header ────────────────────────────────────────────────────────────
+    header = "\n".join([
         "🎯 *MAFIO SNIPER*",
-        "📊 Daily Symbol Report",
-        f"{date} UTC",
+        f"📊 التقرير اليومي — {date_str}",
         "━━━━━━━━━━━━━━━━━━━━━━━━━",
-        f"🔔 Active  ({total} symbols)",
-        f"   ✅ {len(wins)} success  ❌ {len(losses)} miss"
-        f"   avg +{avg_pk:.2f}%  total +{total_pct:.2f}%",
-    ]
-    for e in shown:
-        _icon = "💀" if not e.get("active") else "🔴"
-        lines1.append(
-            f"  🏆 {e['sym']} {_icon}  entry ${_fp_report(e['entry'])}"
-            f"  max +{e['max']:.2f}%  ⏱ {_tstr(e['elapsed'])}"
-        )
-    if remaining > 0:
-        lines1.append(f"  +{remaining} more")
-    lines1 += [
+        f"🔔 {total} إشارة  |  ✅ {len(wins)} نجاح  |  ❌ {len(losses)} فشل",
+        f"📈 avg: `{avg_pk:+.2f}%`  |  total wins: `+{win_pct:.2f}%`",
         "━━━━━━━━━━━━━━━━━━━━━━━━━",
-        f"Report sent daily at {REPORT_HOUR:02d}:00 UTC",
-    ]
+    ])
+
+    # ── All signals — one compact line each ───────────────────────────────
+    def _row(e):
+        g   = e["max"]
+        sym = e["sym"][:-4] if e["sym"].endswith("USDT") else e["sym"]
+        if e.get("active"):
+            icon = "⏳"
+        elif e["success"]:
+            icon = "✅"
+        else:
+            icon = "❌"
+        t = _tstr(e["elapsed"])
+        return f"{icon} `{sym:<8s}` ${_fp_report(e['entry'])}  `{g:+.2f}%`  {t}"
+
+    rows = [_row(e) for e in all_sorted]
+
+    footer_lines = ["━━━━━━━━━━━━━━━━━━━━━━━━━"]
     if not reset:
-        lines1.append("📌 /report on-demand (data not reset)")
+        footer_lines.append("📌 /report — on-demand")
 
-    # ── Part 2: Top 10 Performers ─────────────────────────────────────────
-    top10 = sorted(all_entries, key=lambda x: -x["max"])[:10]
+    # ── Split into Telegram-safe messages (≤ 4000 chars each) ────────────
+    parts = []
+    current = header + "\n"
+    for row in rows:
+        if len(current) + len(row) + 1 > 3900:
+            parts.append(current)
+            current = ""
+        current += row + "\n"
+    current += "\n".join(footer_lines)
+    parts.append(current)
 
-    lines2 = [
-        "━━━━━━━━━━━━━━━━━━━━━━━━━",
-        "🏆 Top 10 Performers",
-        f"{date}  {time_str}",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━",
-    ]
-    for i, e in enumerate(top10):
-        rank          = _RANK_EMOJIS[i] if i < len(_RANK_EMOJIS) else f"{i+1}."
-        cat_em, cat_n = _get_category(e["sym"])
-        g_icon        = _gain_icon(e["max"])
-        lines2.append("")
-        lines2.append(f"{rank}  {e['sym']}")
-        lines2.append(f"   🏷 Category:  {cat_em} {cat_n}")
-        lines2.append(f"   {g_icon} Gain:  +{e['max']:.2f}%")
-        if i < len(top10) - 1:
-            lines2.append("─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─")
-    lines2.append("")
-    lines2.append("━━━━━━━━━━━━━━━━━━━━━━━━━")
-
-    # ── Send both parts ───────────────────────────────────────────────────
     ok = False
-    for part in ["\n".join(lines1), "\n".join(lines2)]:
+    for part in parts:
         if part.strip() and send(part):
             ok = True
 
     if not ok:
         log.error("Daily report FAILED to send")
         raise RuntimeError("send() returned False — Telegram delivery failed")
-    log.info("Daily report: total=%d wins=%d avg=%.1f%% total_pct=%.1f%%",
-             total, len(wins), avg_pk, total_pct)
+    log.info("Daily report: total=%d wins=%d losses=%d active=%d avg=%.1f%%",
+             total, len(wins), len(losses), len(active_c), avg_pk)
 
     if reset:
         daily_results = []
