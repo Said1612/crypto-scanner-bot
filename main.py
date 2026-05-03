@@ -1107,17 +1107,28 @@ def _period_report(period_label: str, days: int):
     except Exception:
         history = []
 
-    entries = [r for r in history if (r.get("timestamp") or 0) >= cutoff]
+    # Filter by period and exclude stablecoins/fiat
+    entries = [
+        r for r in history
+        if (r.get("timestamp") or 0) >= cutoff
+        and r.get("sym", "")[:- 4] not in STABLECOINS
+    ]
     if not entries:
         send(f"📊 *{period_label}*\nلا توجد إشارات في هذه الفترة.")
         return
 
+    WIN_OUT  = {"success", "partial"}
+    LOSS_OUT = {"stoploss", "reversal", "timeout"}
+
+    wins    = [e for e in entries if e.get("outcome") in WIN_OUT]
+    losses  = [e for e in entries if e.get("outcome") in LOSS_OUT]
+    active  = [e for e in entries if e.get("outcome") not in WIN_OUT | LOSS_OUT]
     total   = len(entries)
-    wins    = [e for e in entries if (e.get("max_gain_pct") or 0) >= 5.0]
-    losses  = [e for e in entries if (e.get("max_gain_pct") or 0) < 5.0]
-    avg_pk  = sum(e.get("max_gain_pct") or 0 for e in entries) / total
-    win_sum = sum(e.get("max_gain_pct") or 0 for e in wins)
-    win_pct = len(wins) / total * 100 if total else 0
+
+    all_gains = [e.get("max_gain_pct") or 0 for e in entries]
+    avg_pk    = sum(all_gains) / total if total else 0
+    win_sum   = sum(e.get("max_gain_pct") or 0 for e in wins)
+    win_pct   = len(wins) / total * 100 if total else 0
 
     sorted_e = sorted(entries, key=lambda x: -(x.get("max_gain_pct") or 0))
 
@@ -1125,7 +1136,7 @@ def _period_report(period_label: str, days: int):
         f"🎯 *MAFIO SNIPER*",
         f"📊 {period_label}",
         "━━━━━━━━━━━━━━━━━━━━━━━━━",
-        f"🔔 {total} إشارة  |  ✅ {len(wins)} نجاح  |  ❌ {len(losses)} فشل",
+        f"🔔 {total} إشارة  |  ✅ {len(wins)} نجاح  |  ❌ {len(losses)} فشل  |  ⏳ {len(active)} نشط",
         f"📈 avg: `{avg_pk:+.2f}%`  |  win rate: `{win_pct:.0f}%`  |  total wins: `+{win_sum:.2f}%`",
         "━━━━━━━━━━━━━━━━━━━━━━━━━",
     ])
@@ -1134,8 +1145,14 @@ def _period_report(period_label: str, days: int):
         g   = e.get("max_gain_pct") or 0
         sym = e.get("sym", "?")
         sym = sym[:-4] if sym.endswith("USDT") else sym
-        icon = "✅" if g >= 5.0 else "❌"
-        ep  = e.get("entry_price") or 0
+        out = e.get("outcome", "")
+        if out in WIN_OUT:
+            icon = "✅"
+        elif out in LOSS_OUT:
+            icon = "❌"
+        else:
+            icon = "⏳"
+        ep = e.get("price_entry") or e.get("entry_price") or 0
         return f"{icon} `{sym:<8s}` ${_fp_report(ep)}  `{g:+.2f}%`"
 
     rows = [_row(e) for e in sorted_e]
@@ -1153,8 +1170,8 @@ def _period_report(period_label: str, days: int):
         if part.strip():
             send(part)
 
-    log.info("%s: total=%d wins=%d losses=%d avg=%.1f%%",
-             period_label, total, len(wins), len(losses), avg_pk)
+    log.info("%s: total=%d wins=%d losses=%d active=%d avg=%.1f%%",
+             period_label, total, len(wins), len(losses), len(active), avg_pk)
 
 
 def send_weekly_report():
