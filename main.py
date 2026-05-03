@@ -1224,6 +1224,24 @@ def poll_telegram():
                 log.debug("poll_telegram: ignored cid=%s (not authorized)", cid)
                 continue
             # Accept /report with any bot suffix (e.g. /report@mybot)
+            if text.lower().split("@")[0] == "/weekly":
+                log.info("Manual /weekly from chat %s", cid)
+                send("⏳ جاري إنشاء التقرير الأسبوعي...")
+                try:
+                    send_weekly_report()
+                except Exception as e:
+                    send(f"❌ *تعذّر إنشاء التقرير*\n`{e}`")
+                continue
+
+            if text.lower().split("@")[0] == "/monthly":
+                log.info("Manual /monthly from chat %s", cid)
+                send("⏳ جاري إنشاء التقرير الشهري...")
+                try:
+                    send_monthly_report()
+                except Exception as e:
+                    send(f"❌ *تعذّر إنشاء التقرير*\n`{e}`")
+                continue
+
             if text.lower().split("@")[0] == "/report":
                 now_ts = time.time()
                 # Cooldown: ignore duplicate /report within 120 seconds
@@ -1252,8 +1270,11 @@ def register_commands():
         # MUST delete webhook before getUpdates polling works
         S.post(f"{_TG}/deleteWebhook", json={"drop_pending_updates": False}, timeout=5)
         S.post(f"{_TG}/setMyCommands",
-               json={"commands": [{"command": "report",
-                                   "description": "📊 عرض تقرير الأداء الآن"}]},
+               json={"commands": [
+                                   {"command": "report",  "description": "📊 التقرير اليومي"},
+                                   {"command": "weekly",  "description": "📊 التقرير الأسبوعي"},
+                                   {"command": "monthly", "description": "📊 التقرير الشهري"},
+                               ]},
                timeout=5)
         log.info("Webhook cleared. /report command registered.")
     except Exception as e:
