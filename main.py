@@ -188,6 +188,8 @@ ACCUM_SCAN_S  = 300   # every 5 min
 last_report        = 0.0   # last daily report sent (unix ts)
 last_report_date   = ""    # "YYYY-MM-DD" — ensures exactly one report per calendar day
 _last_report_time  = 0.0   # cooldown: prevents duplicate /report within 120s
+last_weekly_date   = ""    # "YYYY-Www" — ensures one weekly report per ISO week
+last_monthly_date  = ""    # "YYYY-MM"  — ensures one monthly report per month
 signal_count  = 0
 market_bias   = 0
 
@@ -1092,6 +1094,81 @@ def send_daily_report(reset=True):
         daily_results = []
         daily_diag.clear()
         save_state()
+
+
+def _period_report(period_label: str, days: int):
+    """Generic report for weekly/monthly — reads signal_history.json for the period."""
+    cutoff = time.time() - days * 86400
+    try:
+        with open("signal_history.json", "r") as f:
+            history = json.load(f)
+    except Exception:
+        history = []
+
+    entries = [r for r in history if (r.get("timestamp") or 0) >= cutoff]
+    if not entries:
+        send(f"📊 *{period_label}*\nلا توجد إشارات في هذه الفترة.")
+        return
+
+    total   = len(entries)
+    wins    = [e for e in entries if (e.get("max_gain_pct") or 0) >= 5.0]
+    losses  = [e for e in entries if (e.get("max_gain_pct") or 0) < 5.0]
+    avg_pk  = sum(e.get("max_gain_pct") or 0 for e in entries) / total
+    win_sum = sum(e.get("max_gain_pct") or 0 for e in wins)
+    win_pct = len(wins) / total * 100 if total else 0
+
+    sorted_e = sorted(entries, key=lambda x: -(x.get("max_gain_pct") or 0))
+
+    header = "\n".join([
+        f"🎯 *MAFIO SNIPER*",
+        f"📊 {period_label}",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"🔔 {total} إشارة  |  ✅ {len(wins)} نجاح  |  ❌ {len(losses)} فشل",
+        f"📈 avg: `{avg_pk:+.2f}%`  |  win rate: `{win_pct:.0f}%`  |  total wins: `+{win_sum:.2f}%`",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━",
+    ])
+
+    def _row(e):
+        g   = e.get("max_gain_pct") or 0
+        sym = e.get("sym", "?")
+        sym = sym[:-4] if sym.endswith("USDT") else sym
+        icon = "✅" if g >= 5.0 else "❌"
+        ep  = e.get("entry_price") or 0
+        return f"{icon} `{sym:<8s}` ${_fp_report(ep)}  `{g:+.2f}%`"
+
+    rows = [_row(e) for e in sorted_e]
+
+    parts = []
+    current = header + "\n"
+    for row in rows:
+        if len(current) + len(row) + 1 > 3900:
+            parts.append(current)
+            current = ""
+        current += row + "\n"
+    parts.append(current)
+
+    for part in parts:
+        if part.strip():
+            send(part)
+
+    log.info("%s: total=%d wins=%d losses=%d avg=%.1f%%",
+             period_label, total, len(wins), len(losses), avg_pk)
+
+
+def send_weekly_report():
+    now_utc = datetime.now(timezone.utc)
+    _period_report(
+        f"التقرير الأسبوعي — {now_utc.strftime('%d %b %Y')}",
+        days=7,
+    )
+
+
+def send_monthly_report():
+    now_utc = datetime.now(timezone.utc)
+    _period_report(
+        f"التقرير الشهري — {now_utc.strftime('%B %Y')}",
+        days=30,
+    )
 
 
 _last_tg_update = 0   # Telegram getUpdates offset
@@ -2642,7 +2719,7 @@ def scan_quiet_accum(all_t):
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow, last_super, last_accum, last_sg, last_report, last_report_date
+    global last_fast, last_slow, last_super, last_accum, last_sg, last_report, last_report_date, last_weekly_date, last_monthly_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     register_commands()
@@ -2707,17 +2784,32 @@ def main():
 
             check_milestones(all_t)
 
-            # ── Daily Report — fires within 5-min window, once per calendar day ──
-            # Using date-based guard instead of timestamp so a restart never causes
-            # double-send or miss. Morocco = UTC+1 → REPORT_HOUR=23 → 00:00 local.
+            # ── Daily / Weekly / Monthly Reports ────────────────────────────────
             global last_report, last_report_date, _last_report_time
-            _utc      = datetime.now(timezone.utc)
-            _date_str = _utc.strftime("%Y-%m-%d")
+            global last_weekly_date, last_monthly_date
+            _utc       = datetime.now(timezone.utc)
+            _date_str  = _utc.strftime("%Y-%m-%d")
+            _week_str  = _utc.strftime("%Y-W%W")          # e.g. 2026-W18
+            _month_str = _utc.strftime("%Y-%m")
+
+            # Daily — fires at REPORT_HOUR:00-04 UTC, once per day
             if _utc.hour == REPORT_HOUR and _utc.minute < 5 and _date_str != last_report_date:
                 last_report_date  = _date_str
                 last_report       = now
-                _last_report_time = now   # block /report cooldown after auto-report
+                _last_report_time = now
                 send_daily_report()
+
+            # Weekly — fires Sunday at REPORT_HOUR:05-09 UTC, once per week
+            if (_utc.weekday() == 6 and _utc.hour == REPORT_HOUR
+                    and 5 <= _utc.minute < 10 and _week_str != last_weekly_date):
+                last_weekly_date = _week_str
+                send_weekly_report()
+
+            # Monthly — fires on 1st of month at REPORT_HOUR:10-14 UTC, once per month
+            if (_utc.day == 1 and _utc.hour == REPORT_HOUR
+                    and 10 <= _utc.minute < 15 and _month_str != last_monthly_date):
+                last_monthly_date = _month_str
+                send_monthly_report()
 
             poll_telegram()   # check for /report and other commands
             fast_scan(all_t)
