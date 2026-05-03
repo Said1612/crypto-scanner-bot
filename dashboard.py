@@ -11,8 +11,9 @@ import threading
 import time
 from datetime import datetime, date
 
+import functools
 import requests
-from flask import Flask, jsonify, render_template_string
+from flask import Flask, jsonify, render_template_string, request, Response
 
 DATA_FILE       = os.path.join(os.path.dirname(__file__), "signal_history.json")
 TELEGRAM_TOKEN  = os.getenv("TELEGRAM_TOKEN", "")
@@ -24,6 +25,22 @@ MEXC_API    = "https://api.mexc.com/api/v3/ticker/price"
 
 WIN_OUTCOMES  = {"success", "partial"}
 LOSS_OUTCOMES = {"stoploss", "reversal", "timeout"}
+
+# ── Dashboard password (change this!) ────────────────────────────────────────
+DASHBOARD_PASS = os.getenv("DASHBOARD_PASS", "mafio2026")
+
+def _auth_required(f):
+    @functools.wraps(f)
+    def decorated(*args, **kwargs):
+        auth = request.authorization
+        if not auth or auth.password != DASHBOARD_PASS:
+            return Response(
+                "Access denied — password required.",
+                401,
+                {"WWW-Authenticate": 'Basic realm="MAFIO Dashboard"'},
+            )
+        return f(*args, **kwargs)
+    return decorated
 
 app = Flask(__name__)
 
@@ -76,6 +93,7 @@ def _age_hours(s):
 
 
 @app.route("/api/active")
+@_auth_required
 def api_active():
     signals = load_signals()
     # Active = outcome is active AND signal is less than 24h old
@@ -107,6 +125,7 @@ def api_active():
 
 
 @app.route("/api/all")
+@_auth_required
 def api_all():
     signals = load_signals()
     result  = []
@@ -141,6 +160,7 @@ def api_all():
 
 
 @app.route("/api/today")
+@_auth_required
 def api_today():
     signals   = load_signals()
     today_str = date.today().isoformat()
@@ -176,6 +196,7 @@ def api_today():
 
 
 @app.route("/api/stats")
+@_auth_required
 def api_stats():
     signals   = load_signals()
     confirmed = [s for s in signals if s.get("outcome") in WIN_OUTCOMES | LOSS_OUTCOMES]
@@ -205,6 +226,7 @@ def api_stats():
 
 
 @app.route("/")
+@_auth_required
 def index():
     return render_template_string(HTML)
 
