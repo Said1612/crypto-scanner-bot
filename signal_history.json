@@ -5770,5 +5770,27 @@
     "outcome": "active",
     "signal_num": 5,
     "note": "Supertrend breakout Apr28. Appeared in Binance top gainers May3 at +12% (24h). From entry: +21-25% in 5 days. Net 178K confirmed early accumulation."
+  },
+  {
+    "id": "TST_20260424_1603",
+    "sym": "TSTUSDT",
+    "exchange": "Binance",
+    "date": "2026-04-24",
+    "timestamp": 1777046580.0,
+    "entry_price": 0.01146,
+    "current_price": 0.01477,
+    "max_gain_pct": 51.9,
+    "score": 5.2,
+    "scanner": "mid_scan",
+    "interval": "1h",
+    "net_flow": 65000,
+    "ratio": 4.5,
+    "spike": 6.5,
+    "pos24": 0.71,
+    "ai_score": null,
+    "ob_score": 0.62,
+    "outcome": "active",
+    "signal_num": 4,
+    "note": "Low conviction signal Apr24 /bin/bash.01146. Flat 9 days then exploded May3 +52% (spike to /bin/bash.01741). Same BZ/CL/NIGHT institutional accumulation pattern. Wolf Flow entered later at /bin/bash.01216 — our bot was earlier."
   }
 ]
