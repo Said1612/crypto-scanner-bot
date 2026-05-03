@@ -34,6 +34,7 @@ PROXY_URL      = os.getenv("PROXY_URL", "")   # e.g. http://user:pass@host:port
 FAST_SCAN_S      = 5     # every 5s — confirmed working: catches REPAI/NEOS/BLINKY type explosions
 SLOW_SCAN_S      = 300   # every 5min (1h klines)
 SUPER_SCAN_S     = 900   # every 15min — SUPERTREND(10,3) flip scanner (BIO/ORDI/币安人生 type)
+SLEEP_GIANT_S    = 60    # every 60s — sleeping giant: flat coin sudden 1m volume explosion
 COOLDOWN         = 7200  # 2h per coin
 FAST_TICKER_MOVE = 0.3   # 5s price delta trigger — lowered 0.5→0.3 to catch gradual pumps (TRU/CTSI/DUSK)
 
@@ -181,6 +182,7 @@ last_mid      = 0.0
 last_slow     = 0.0
 last_super    = 0.0
 last_accum    = 0.0
+last_sg       = 0.0
 last_bias_log = 0.0
 ACCUM_SCAN_S  = 300   # every 5 min
 last_report        = 0.0   # last daily report sent (unix ts)
@@ -865,7 +867,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
     else:
         score_label = f"🔵 Score: `{score}/10`"
 
-    _tf        = "1m" if interval == "1m" else "1h"
+    _tf        = "1m" if interval in ("1m", "1m_sg") else "1h"
     _flash_tag = "\n⚡ *FLASH PUMP* — Act in seconds or skip\n" if is_flash else ""
     _type_line = f"📈 *{signal_type}*\n" if signal_type else ""
 
@@ -1406,7 +1408,9 @@ def _check(sym, ticker, interval):
 
     # ── Step 1: Klines FIRST (1 API call — main filter) ──────────────────
     # limit=50: gives stable EMA20 (30 seed + 20 rolling points)
-    candles = fetch_klines(sym, base_url, interval=interval, limit=50)
+    # "1m_sg" = sleeping giant: fetch 1m klines but with relaxed move threshold
+    _kl_fetch = "1m" if interval == "1m_sg" else interval
+    candles = fetch_klines(sym, base_url, interval=_kl_fetch, limit=50)
     if len(candles) < 10: _rej("no_klines"); return
 
     spike, move, avg_vol = vol_spike_and_move(candles)
@@ -1456,6 +1460,9 @@ def _check(sym, ticker, interval):
     # Fast scan (1m klines): a 0.5% move in 1 minute = explosive beginning
     if interval == "1m":
         move_min = min(move_min, 0.5)
+    # Sleeping giant (1m klines, volume detected before price moves): lower threshold
+    elif interval == "1m_sg":
+        move_min = min(move_min, 0.15)
 
     # Sector momentum: confirm spike >= 1.5x after klines are available
     _sector_mom = _sector_mom_pre and spike >= 1.5
@@ -1702,12 +1709,14 @@ def _check(sym, ticker, interval):
 
     # Flash pump detection: 1m candle with spike≥8x AND move≥3% = explosive 1-minute burst
     # CATI/ALCX pattern — reverses very fast, needs tighter exit threshold (4% not 5%)
-    is_flash = (interval == "1m" and spike >= 8.0 and move >= 3.0)
+    is_flash = (interval in ("1m", "1m_sg") and spike >= 8.0 and move >= 3.0)
 
     # Multi-scanner confirmation badge — each timeframe is a distinct scanner
-    # fast=1m, mid=5m, slow=1h/60m → coin appearing in 2+ gets 🔔🔔2 badge
+    # fast=1m, mid=5m, slow=1h/60m, sg=sleeping_giant → coin appearing in 2+ gets 🔔🔔2 badge
     if interval == "1m":
         scanner = "fast"
+    elif interval == "1m_sg":
+        scanner = "sleeping_giant"
     elif interval == "5m":
         scanner = "mid"
     else:
@@ -2350,6 +2359,77 @@ def scan_supertrend(all_t):
 #  يعمل كل 5 دقائق — يبحث في أسفل 35% من نطاق 24h
 # ══════════════════════════════════════════════════════
 
+# ══════════════════════════════════════════════════════
+#  SLEEPING GIANT SCANNER — 60s, 1m klines
+#  Catches flat coins with sudden 1m volume explosion BEFORE price moves.
+#  Problem it solves: 我踏马来了 pumped +25% but signal arrived 4h late because:
+#    - fast_scan needs price delta ≥ 0.3% in 5s (detects AFTER move)
+#    - mid_scan only scans top-24h-movers (flat coins excluded)
+#  Solution: monitor all flat coins (24h change -5% to +8%) every 60s,
+#    flag when latest 1m candle volume ≥ 20x normal AND previous ≥ 3x
+#    → signal fires 60-120 seconds after accumulation starts, before main move.
+#  Uses 1m (not 5m): explosions complete in 1-5 minutes, 5m candles are too slow.
+# ══════════════════════════════════════════════════════
+
+def scan_sleeping_giant(all_t):
+    """
+    Detects flat coins (low 24h change) with a sudden 1m volume explosion.
+    Signals BEFORE the main price move by detecting volume anomaly first.
+    """
+    now = time.time()
+    candidates = [
+        (sym, t) for sym, t in all_t.items()
+        if -5.0 <= t["change"] <= 8.0          # flat to slightly bullish — not already pumping
+        and t["vol"] >= 100_000                 # minimum real liquidity ($100K/day)
+        and sym not in tracking
+        and now - _signal_dedup.get(sym, 0) >= 7200
+        and now - alerted.get(sym, 0) >= COOLDOWN
+        and t["price"] >= 0.000001              # skip near-zero price scam coins
+    ]
+
+    fired = 0
+    for sym, ticker in candidates:
+        avg_1m_vol = ticker["vol"] / 1440.0     # expected USDT volume per 1m candle
+        if avg_1m_vol <= 0:
+            continue
+
+        klines = fetch_klines(sym, ticker["base_url"], interval="1m", limit=8)
+        if not klines or len(klines) < 4:
+            continue
+
+        try:
+            # -2 = last completed 1m candle, -3 = one before (both must confirm)
+            last_vol = _qvol(klines[-2])
+            prev_vol = _qvol(klines[-3])
+
+            last_ratio = last_vol / avg_1m_vol
+            prev_ratio = prev_vol / avg_1m_vol
+
+            # Primary: last completed candle ≥ 20x average 1m volume
+            # Secondary: previous candle ≥ 3x (rising trend, not isolated noise)
+            if last_ratio < 20.0 or prev_ratio < 3.0:
+                continue
+
+            # Price move in last candle: started (≥ 0.05%) but not done (≤ 6%)
+            o  = float(klines[-2][1])
+            cl = float(klines[-2][4])
+            candle_move = (cl - o) / o * 100 if o > 0 else 0
+            if candle_move < 0.05 or candle_move > 6.0:
+                continue
+
+        except Exception:
+            continue
+
+        log.info("SLEEP_GIANT candidate %s vol_ratio=%.0fx prev=%.0fx candle_move=%.2f%%",
+                 sym, last_ratio, prev_ratio, candle_move)
+
+        _check(sym, ticker, "1m_sg")
+        fired += 1
+        time.sleep(0.1)
+        if fired >= 5:   # safety cap: max 5 sleeping giant checks per cycle
+            break
+
+
 def scan_quiet_accum(all_t):
     """
     Catches coins being accumulated quietly near their 24h low
@@ -2547,7 +2627,7 @@ def scan_quiet_accum(all_t):
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow, last_super, last_accum, last_report, last_report_date
+    global last_fast, last_slow, last_super, last_accum, last_sg, last_report, last_report_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     register_commands()
@@ -2560,6 +2640,7 @@ def main():
         "✅ Bot started\n"
         f"📡 Exchange: *MEXC* 🟠{'  +  *Binance* 🟡' if USE_BINANCE else ''}\n"
         f"⚡ Fast scan (1m):   every {FAST_SCAN_S}s   δ≥{FAST_TICKER_MOVE}%\n"
+        f"😴 Sleep Giant (1m): every {SLEEP_GIANT_S}s  vol≥20x flat coins\n"
         f"🎯 Mid scan  (5m):   every {MID_SCAN_S}s   top 60 movers\n"
         f"📊 Slow scan (1h):   every {SLOW_SCAN_S//60}min\n"
         f"📈 Super scan (1h):  every {SUPER_SCAN_S//60}min — Supertrend flip\n"
@@ -2643,6 +2724,11 @@ def main():
             if now - last_accum >= ACCUM_SCAN_S:
                 last_accum = now
                 scan_quiet_accum(all_t)
+
+            global last_sg
+            if now - last_sg >= SLEEP_GIANT_S:
+                last_sg = now
+                scan_sleeping_giant(all_t)
 
         except KeyboardInterrupt:
             log.info("Stopped."); break
