@@ -1378,6 +1378,7 @@ def _check(sym, ticker, interval):
 
     def _rej(reason):
         _diag[reason] = _diag.get(reason, 0) + 1
+        log.info("REJ %s [%s] %s", sym, interval, reason)
 
     # Filter MEXC tokenized stocks: base ends with "ON" + price > $20 (TSLAON, APPLON, NVDAON)
     if sym[:-4].endswith("ON") and price > 20:
