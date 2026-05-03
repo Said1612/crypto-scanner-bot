@@ -1853,8 +1853,10 @@ def _check(sym, ticker, interval):
     # A. Trend Integrity: medium score REQUIRES strong OB support
     # MITO pattern: score=4.8 + OB=55% → single-candle pump then dump to entry
     # Exception: moonshot/momentum/vol_explosion/extreme-spike bypass
+    # TST pattern: ratio≥4x = strong buyer dominance compensates weak OB
     _extreme_vol = spike >= 30.0 and net > 0   # real demand confirmed by volume alone
-    if score < 6.0 and ob_spot < 0.65 and not is_moonshot and not momentum_bypass and not volume_explosion and not _extreme_vol:
+    _strong_ratio = ratio >= 4.0 and net > 0   # buy/sell imbalance confirms real demand
+    if score < 6.0 and ob_spot < 0.65 and not is_moonshot and not momentum_bypass and not volume_explosion and not _extreme_vol and not _strong_ratio:
         _rej("weak_ob_score"); return
 
     # ── Bear market + high bids score penalty ────────────────────────────
