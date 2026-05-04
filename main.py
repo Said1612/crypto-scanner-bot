@@ -1394,9 +1394,24 @@ def _make_milestone_image(base, gain, entry, now_price, exchange):
             f_header = f_coin = f_gain = f_label = f_price = ImageFont.load_default()
 
         # Header bar
-        draw.rectangle([0, 0, W, 34], fill=(18, 20, 35))
+        img  = img.convert("RGBA")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([0, 0, W, 34], fill=(18, 20, 35, 255))
         ex_color = (255, 200, 50) if exchange == "Binance" else (255, 140, 0)
-        draw.text((W // 2, 17), "💀 MAFIO SNIPER", fill=ex_color, anchor="mm", font=f_header)
+
+        # Skull emoji via NotoColorEmoji
+        EMOJI_FONT = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
+        skull_x = W // 2 - 72
+        try:
+            ef = ImageFont.truetype(EMOJI_FONT, 109)
+            skull_img = Image.new("RGBA", (109, 109), (0, 0, 0, 0))
+            ImageDraw.Draw(skull_img).text((0, 0), "💀", font=ef, embedded_color=True)
+            skull_small = skull_img.resize((20, 20), Image.LANCZOS)
+            img.paste(skull_small, (skull_x, 7), skull_small)
+            skull_x += 24
+        except Exception:
+            pass
+        draw.text((skull_x, 17), "MAFIO SNIPER", fill=ex_color, anchor="lm", font=f_header)
 
         # Coin name
         draw.text((W // 2, 72), f"{base}/USDT", fill=(220, 220, 255), anchor="mm", font=f_coin)
