@@ -1524,6 +1524,24 @@ def _check(sym, ticker, interval):
 
     spike, move, avg_vol = vol_spike_and_move(candles)
 
+    # Sleeping giant fix: scan_sleeping_giant detects explosion in candles[-2] (last completed),
+    # but vol_spike_and_move uses candles[-1] (current, possibly flat already).
+    # Use the max spike/move across both candles so the detection isn't lost.
+    if interval == "1m_sg" and len(candles) >= 4:
+        _sg_vols = [_qvol(c) for c in candles]
+        _sg_avg  = sum(_sg_vols[:-2]) / max(len(_sg_vols) - 2, 1)
+        if _sg_avg > 0:
+            _sg_spike2 = _sg_vols[-2] / _sg_avg
+            if _sg_spike2 > spike:
+                spike = _sg_spike2
+                try:
+                    _o2  = float(candles[-2][1])
+                    _cl2 = float(candles[-2][4])
+                    _m2  = (_cl2 - _o2) / _o2 * 100 if _o2 > 0 else 0
+                    move = max(move, _m2)
+                except Exception:
+                    pass
+
     # EMA20: trend context used later for bull_trap detection
     _closes_ema       = [float(c[4]) for c in candles]
     _ema20            = _calc_ema(_closes_ema, 20)
