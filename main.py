@@ -819,6 +819,44 @@ def _calc_score(pos24, net, net_min, ob_spot, spike):
     spike_pts = min(2.0, spike / 10.0 * 2.0)                             # 0-2
     return round(min(10.0, pos_pts + net_pts + bids_pts + spike_pts), 1)
 
+def _calc_tp_sl(price, high24, low24, spike, score, exchange, is_moonshot=False, vol_explosion=False):
+    """Calculate TP1/TP2/TP3 and SL based on each coin's volatility and signal strength."""
+    rng = high24 - low24
+    daily_vol_pct = (rng / price * 100) if price > 0 else 10.0
+
+    # SL based on coin's daily range — wider for volatile coins
+    if daily_vol_pct > 30:
+        sl_pct = 0.10
+    elif daily_vol_pct > 15:
+        sl_pct = 0.08
+    elif daily_vol_pct > 8:
+        sl_pct = 0.06
+    else:
+        sl_pct = 0.05
+
+    # MEXC micro-caps pump-dump faster — slightly wider SL
+    if exchange == "MEXC":
+        sl_pct = min(sl_pct + 0.02, 0.12)
+
+    sl = price * (1 - sl_pct)
+
+    # TP based on signal strength and spike size
+    if is_moonshot or spike >= 20:
+        tp_pcts = [0.12, 0.25, 0.50]
+    elif vol_explosion or spike >= 10:
+        tp_pcts = [0.08, 0.18, 0.35]
+    elif score >= 8.0:
+        tp_pcts = [0.07, 0.15, 0.28]
+    else:
+        tp_pcts = [0.05, 0.12, 0.22]
+
+    tp1 = price * (1 + tp_pcts[0])
+    tp2 = price * (1 + tp_pcts[1])
+    tp3 = price * (1 + tp_pcts[2])
+
+    return tp1, tp2, tp3, sl, sl_pct, tp_pcts
+
+
 def build_signal(sym, price, change, buy_v, sell_v,
                  spike, move, exchange, tier_name, ema_bull,
                  high24=0.0, low24=0.0, badge="🔔1",
@@ -875,6 +913,19 @@ def build_signal(sym, price, change, buy_v, sell_v,
     _flash_tag = "\n⚡ *FLASH PUMP* — Act in seconds or skip\n" if is_flash else ""
     _type_line = f"📈 *{signal_type}*\n" if signal_type else ""
 
+    # TP/SL lines
+    tp1, tp2, tp3, sl, sl_pct, tp_pcts = _calc_tp_sl(
+        price, high24, low24, spike, score, exchange,
+        is_moonshot=moonshot, vol_explosion=vol_explosion
+    )
+    _tp_sl_block = (
+        f"\n"
+        f"🎯 TP1: `${_fp(tp1)}` *(+{tp_pcts[0]*100:.0f}%)*\n"
+        f"🎯 TP2: `${_fp(tp2)}` *(+{tp_pcts[1]*100:.0f}%)*\n"
+        f"🎯 TP3: `${_fp(tp3)}` *(+{tp_pcts[2]*100:.0f}%)*\n"
+        f"🛑 SL:  `${_fp(sl)}` *(-{sl_pct*100:.0f}%)*\n"
+    )
+
     return (
         f"{'━' * 20}\n"
         f"💀 *MAFIO SNIPER* 📡\n"
@@ -896,7 +947,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
         f"📗 Order Book: {ob_label} `{ob_pct}%` bids\n"
         f"📌 Funding: {funding_label}\n"
         f"🎯 {score_label}\n"
-        f"\n"
+        f"{_tp_sl_block}"
         f"{ex_icon} Exchange: `{exchange}`\n"
         f"🕐 {_ts()} UTC\n"
         f"{'━' * 20}"
