@@ -1646,8 +1646,9 @@ def _check(sym, ticker, interval):
             _rej("high_pos"); return
     elif pos24 > ctx["pos_limit"]:
         # BLINKY pattern: very high ratio (≥20x) overrides position limit
-        # pos=86% + ratio=28.7x = genuine momentum, not late-entry trap
-        if _pre_ratio < 20.0:
+        # Sleeping Giant: flat coin with tiny daily range — high pos24 is misleading
+        _sg_bypass = (interval == "1m_sg" and spike >= 20.0)
+        if _pre_ratio < 20.0 and not _sg_bypass:
             _rej("high_pos"); return
 
     # Weak top filter: very high in range + flat move = exhaustion, not breakout
@@ -1708,7 +1709,8 @@ def _check(sym, ticker, interval):
 
     # Volume Explosion: 10x+ spike + REAL net (> abs_floor already passed) = extraordinary event
     # net > 0 replaced by net > _abs_net_floor (already enforced above — but redundant safety)
-    volume_explosion = (spike >= 10.0 and pos24 < 0.75 and net > _abs_net_floor)
+    # Sleeping Giant bypass: pos24 is misleading for flat coins with tiny daily range
+    volume_explosion = (spike >= 10.0 and (pos24 < 0.75 or interval == "1m_sg") and net > _abs_net_floor)
 
     # ── Net Flow Intensity: net relative to coin size ────────────────────
     # Problem: same $20K net flow means nothing on QNT ($20M/day) but is huge on XNY ($650K/day)
