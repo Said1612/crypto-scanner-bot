@@ -5837,5 +5837,29 @@
     "outcome": "success",
     "signal_num": 1,
     "note": "VOLUME EXPLOSION signal May3. AI 100% Promising Entry. +15% after entry. Bullish flow, ratio 3.1x, 19.2x volume. Order book balanced 54% bids."
+  },
+  {
+    "id": "BKNUSDT_20260504_0521",
+    "sym": "BKNUSDT",
+    "exchange": "MEXC",
+    "date": "2026-05-04",
+    "timestamp": 1746332460.0,
+    "price_entry": 0.13143,
+    "price_exit": 0.12282,
+    "current_price": 0.12282,
+    "max_gain_pct": -6.55,
+    "score": 8.2,
+    "scanner": "momentum",
+    "interval": "1h",
+    "net_flow": 36400,
+    "ratio": 11.2,
+    "spike": 2.5,
+    "pos24": 0.57,
+    "ai_score": 100.0,
+    "ob_score": 0.72,
+    "outcome": "stoploss",
+    "duration_min": 244,
+    "signal_num": 4,
+    "note": "Momentum Bypass signal May4 05:21. Ratio=11.2x, Short Squeeze risk. Stop-loss hit 4h4m later at $0.12282 (-6.55%). High ratio but move already extended (+12.49% at entry)."
   }
 ]
