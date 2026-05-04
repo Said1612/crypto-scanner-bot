@@ -195,7 +195,8 @@ last_monthly_date  = ""    # "YYYY-MM"  — ensures one monthly report per month
 signal_count  = 0
 market_bias   = 0
 
-DAILY_LOG  = "daily_log.json"   # persists daily_results across restarts
+DAILY_LOG     = "daily_log.json"      # persists daily_results across restarts
+TRACKING_FILE = "tracking_state.json" # local fallback when Redis not configured
 _signal_db : List[dict] = []    # ML training DB — loaded from SIGNAL_DB on start
 market_cvd    = 0.0
 _diag : Dict[str, int] = {}   # diagnostic: rejection counts per filter
@@ -261,6 +262,17 @@ def save_state():
             json.dump(daily_results, f)
     except Exception as e:
         log.debug("daily_log save: %s", e)
+    # Local fallback: save tracking state when Redis not configured
+    if not REDIS_URL:
+        try:
+            with open(TRACKING_FILE, "w") as f:
+                json.dump({
+                    "alerted":      dict(alerted),
+                    "tracking":     {k: {**v, "hit": list(v["hit"])} for k, v in tracking.items()},
+                    "signal_count": signal_count,
+                }, f)
+        except Exception as e:
+            log.debug("tracking_state save: %s", e)
 
 def load_state():
     global alerted, tracking, signal_count, daily_results
@@ -271,6 +283,23 @@ def load_state():
         log.info("daily_log loaded: %d entries", len(daily_results))
     except Exception:
         pass
+    # Local fallback: restore tracking state when Redis not configured
+    if not REDIS_URL:
+        try:
+            with open(TRACKING_FILE) as f:
+                s = json.load(f)
+            alerted.update(s.get("alerted", {}))
+            signal_count = s.get("signal_count", signal_count)
+            now = time.time()
+            for k, v in s.get("tracking", {}).items():
+                v["hit"] = set(v.get("hit", []))
+                # Only restore signals within 24h window
+                if now - v.get("t0", 0) < TRACK_HOURS * 3600:
+                    tracking[k] = v
+            log.info("tracking_state loaded: %d active signals", len(tracking))
+        except Exception:
+            pass
+        return
     # Load tracking state from Redis
     if not REDIS_URL: return
     resp = _redis("GET", f"/get/{REDIS_KEY}")
