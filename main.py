@@ -1524,23 +1524,27 @@ def _check(sym, ticker, interval):
 
     spike, move, avg_vol = vol_spike_and_move(candles)
 
-    # Sleeping giant fix: scan_sleeping_giant detects explosion in candles[-2] (last completed),
-    # but vol_spike_and_move uses candles[-1] (current, possibly flat already).
-    # Use the max spike/move across both candles so the detection isn't lost.
-    if interval == "1m_sg" and len(candles) >= 4:
-        _sg_vols = [_qvol(c) for c in candles]
-        _sg_avg  = sum(_sg_vols[:-2]) / max(len(_sg_vols) - 2, 1)
-        if _sg_avg > 0:
-            _sg_spike2 = _sg_vols[-2] / _sg_avg
-            if _sg_spike2 > spike:
-                spike = _sg_spike2
-                try:
-                    _o2  = float(candles[-2][1])
-                    _cl2 = float(candles[-2][4])
-                    _m2  = (_cl2 - _o2) / _o2 * 100 if _o2 > 0 else 0
-                    move = max(move, _m2)
-                except Exception:
-                    pass
+    # Sleeping giant: scan_sleeping_giant passes the confirmed spike via ticker["_sg_spike"].
+    # This avoids candle timing issues (new candle starts between detection and _check fetch).
+    # Also check candles[-2] and [-3] to cover the case where 1-2 new candles formed.
+    if interval == "1m_sg":
+        _sg_hint = ticker.get("_sg_spike", 0)
+        if _sg_hint > spike:
+            spike = _sg_hint
+        if len(candles) >= 5:
+            _sg_vols = [_qvol(c) for c in candles]
+            _sg_avg  = sum(_sg_vols[:-2]) / max(len(_sg_vols) - 2, 1)
+            if _sg_avg > 0:
+                for _idx in (-2, -3):
+                    _sp = _sg_vols[_idx] / _sg_avg
+                    if _sp > spike:
+                        spike = _sp
+                        try:
+                            _o  = float(candles[_idx][1])
+                            _cl = float(candles[_idx][4])
+                            move = max(move, (_cl - _o) / _o * 100 if _o > 0 else 0)
+                        except Exception:
+                            pass
 
     # EMA20: trend context used later for bull_trap detection
     _closes_ema       = [float(c[4]) for c in candles]
@@ -2578,6 +2582,7 @@ def scan_sleeping_giant(all_t):
         log.info("SLEEP_GIANT candidate %s vol_ratio=%.0fx prev=%.0fx candle_move=%.2f%%",
                  sym, last_ratio, prev_ratio, candle_move)
 
+        ticker["_sg_spike"] = last_ratio   # pass confirmed spike to _check
         _check(sym, ticker, "1m_sg")
         fired += 1
         time.sleep(0.1)
