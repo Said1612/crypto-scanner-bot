@@ -1343,6 +1343,72 @@ def _tstr(e):
         return f"{e // 60}m"
     return f"{e}s"
 
+def _make_milestone_image(base, gain, entry, now_price, exchange):
+    """Generate a dark card image showing coin name and gain % (Wolf Flow style)."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+
+        W, H = 460, 260
+        BG   = (8, 10, 18)
+        img  = Image.new("RGB", (W, H), color=BG)
+        draw = ImageDraw.Draw(img)
+
+        FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+        try:
+            f_header = ImageFont.truetype(FONT, 14)
+            f_coin   = ImageFont.truetype(FONT, 32)
+            f_gain   = ImageFont.truetype(FONT, 72)
+            f_label  = ImageFont.truetype(FONT, 12)
+            f_price  = ImageFont.truetype(FONT, 18)
+        except Exception:
+            f_header = f_coin = f_gain = f_label = f_price = ImageFont.load_default()
+
+        # Header bar
+        draw.rectangle([0, 0, W, 34], fill=(18, 20, 35))
+        ex_color = (255, 200, 50) if exchange == "Binance" else (255, 140, 0)
+        draw.text((W // 2, 17), "💀 MAFIO SNIPER", fill=ex_color, anchor="mm", font=f_header)
+
+        # Coin name
+        draw.text((W // 2, 72), f"{base}/USDT", fill=(220, 220, 255), anchor="mm", font=f_coin)
+
+        # Gain — green for positive
+        gain_color = (80, 255, 140) if gain >= 0 else (255, 80, 80)
+        gain_str   = f"+{gain:.2f}%" if gain >= 0 else f"{gain:.2f}%"
+        draw.text((W // 2, 158), gain_str, fill=gain_color, anchor="mm", font=f_gain)
+
+        # Divider
+        draw.line([(30, 202), (W - 30, 202)], fill=(40, 45, 70), width=1)
+
+        # Footer: entry | current
+        draw.text((W // 4, 216), "ENTRY POSITION", fill=(120, 120, 160), anchor="mm", font=f_label)
+        draw.text((W // 4, 238), f"${_fp(entry)}", fill=(180, 180, 230), anchor="mm", font=f_price)
+        draw.text((3 * W // 4, 216), "CURRENT PRICE", fill=(120, 120, 160), anchor="mm", font=f_label)
+        draw.text((3 * W // 4, 238), f"${_fp(now_price)}", fill=gain_color, anchor="mm", font=f_price)
+
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return buf.getvalue()
+    except Exception as e:
+        log.warning("milestone image failed: %s", e)
+        return None
+
+
+def _send_photo(image_bytes, caption=""):
+    """Send a photo to Telegram chat."""
+    import io
+    try:
+        files = {"photo": ("milestone.png", io.BytesIO(image_bytes), "image/png")}
+        data  = {"chat_id": str(GROUP_ID or CHAT_ID), "parse_mode": "Markdown"}
+        if caption:
+            data["caption"] = caption
+        r = S.post(f"{_TG}/sendPhoto", data=data, files=files, timeout=20)
+        return r.ok
+    except Exception as e:
+        log.warning("send_photo failed: %s", e)
+        return False
+
+
 def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
     base    = sym[:-4]
     ex_icon = "🟡" if exchange == "Binance" else "🟠"
@@ -1353,6 +1419,24 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
     elif ms >= 10: icon, title = "🔥", f"*{base}USDT*  +{ms}% milestone reached"
     else:          icon, title = "📈", f"*{base}USDT*  +{ms}% milestone reached"
 
+    # Send image card for milestones >= 5%
+    if ms >= 5:
+        img_bytes = _make_milestone_image(base, gain, entry, now_price, exchange)
+        if img_bytes:
+            caption = (
+                f"{'━' * 20}\n"
+                f"{icon} {base}USDT  *+{ms}% milestone reached*\n"
+                f"📊 Max gain:    `+{gain:.2f}%`\n"
+                f"💰 Price now:   `${_fp(now_price)}`\n"
+                f"🏁 Entry:       `${_fp(entry)}`\n"
+                f"⏱ Achieved in:  {_tstr(elapsed)}\n"
+                f"{ex_icon} {exchange}"
+            )
+            _send_photo(img_bytes, caption)
+            log.info("MS %-14s +%d%% max=+%.2f%% in %s [%s]",
+                     sym, ms, gain, _tstr(elapsed), exchange)
+            return
+
     sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
     keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
     _reply_to  = sig_msg_id if sig_msg_id and not _sig_link(sig_msg_id) else None
@@ -1361,9 +1445,9 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
         f"💀 *MAFIO SNIPER* 📡\n"
         f"\n"
         f"{icon} {title}\n"
-        f"📊 Max gain:   +{gain:.2f}%\n"
-        f"💰 Price now:  ${_fp(now_price)}\n"
-        f"🏁 Entry:      ${_fp(entry)}\n"
+        f"📊 Max gain:   `+{gain:.2f}%`\n"
+        f"💰 Price now:  `${_fp(now_price)}`\n"
+        f"🏁 Entry:      `${_fp(entry)}`\n"
         f"⏱ Achieved in: {_tstr(elapsed)}\n"
         f"{ex_icon} {exchange}\n"
         f"{'━' * 20}",
