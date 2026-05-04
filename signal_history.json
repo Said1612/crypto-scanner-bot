@@ -5862,5 +5862,26 @@
     "duration_min": 244,
     "signal_num": 4,
     "note": "Momentum Bypass signal May4 05:21. Ratio=11.2x, Short Squeeze risk. Stop-loss hit 4h4m later at $0.12282 (-6.55%). High ratio but move already extended (+12.49% at entry)."
+  },
+  {
+    "id": "SPCMUSDT_0.00021520_2026-05-04 20:51:00",
+    "sym": "SPCMUSDT",
+    "exchange": "MEXC",
+    "date": "2026-05-04",
+    "timestamp": 1746395460.0,
+    "price_entry": 0.0002152,
+    "ratio": 1454.4,
+    "ob_score": 0.47,
+    "score": 7.0,
+    "pos24": 0.43,
+    "spike": 1.6,
+    "net_flow": 45100,
+    "scanner": "momentum",
+    "interval": "1h",
+    "ai_score": 100.0,
+    "outcome": "active",
+    "max_gain_pct": null,
+    "signal_num": 3,
+    "note": "Ratio 1454x — only $31 selling vs $45K buying. Almost zero sellers. AI 100%. Momentum Bypass."
   }
 ]
