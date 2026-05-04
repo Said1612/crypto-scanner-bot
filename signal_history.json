@@ -4968,12 +4968,12 @@
     "move_pct": 0.71,
     "funding": "neutral",
     "outcome": "success",
-    "max_gain_pct": 34.98,
+    "max_gain_pct": 45.0,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
     "note": "Scalp signal Apr29 at $35.08. Exploded May4 to $47.35 = +34.98%. Score 8.2/10, ob=85%, net_flow=207.8K$. Strong accumulation confirmed.",
-    "current_price": 47.35
+    "current_price": 50.866
   },
   {
     "id": "ZEUSUSDT_0.007303_2026-04-29 10:36:00",
@@ -5823,8 +5823,8 @@
     "date": "2026-05-03",
     "timestamp": 1746274140.0,
     "price_entry": 0.00031179,
-    "current_price": 0.0003585585,
-    "max_gain_pct": 15.0,
+    "current_price": 0.0003928554,
+    "max_gain_pct": 26.0,
     "score": 7.8,
     "scanner": "volume_explosion",
     "interval": "1m",
