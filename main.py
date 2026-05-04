@@ -1531,6 +1531,9 @@ def _check(sym, ticker, interval):
         _sg_hint = ticker.get("_sg_spike", 0)
         if _sg_hint > spike:
             spike = _sg_hint
+        _sg_move_hint = ticker.get("_sg_move", 0)
+        if _sg_move_hint > move:
+            move = _sg_move_hint
         if len(candles) >= 5:
             _sg_vols = [_qvol(c) for c in candles]
             _sg_avg  = sum(_sg_vols[:-2]) / max(len(_sg_vols) - 2, 1)
@@ -1675,8 +1678,9 @@ def _check(sym, ticker, interval):
 
     # Weak top filter: very high in range + flat move = exhaustion, not breakout
     # Raised from 0.62→0.75 to avoid blocking mid-range breakouts
+    # Sleeping giant bypass: flat coins always show high pos24 due to tiny daily range
     _weak_move_thr = 0.8 if exchange == "Binance" else 1.0
-    if pos24 > 0.75 and ratio_min > 0 and move < _weak_move_thr:
+    if pos24 > 0.75 and ratio_min > 0 and move < _weak_move_thr and not (interval == "1m_sg" and spike >= 20.0):
         _rej("weak_top"); return
 
     # ── Step 2: Real buy/sell from aggTrades (reuse pre-fetched data) ───
@@ -2583,6 +2587,7 @@ def scan_sleeping_giant(all_t):
                  sym, last_ratio, prev_ratio, candle_move)
 
         ticker["_sg_spike"] = last_ratio   # pass confirmed spike to _check
+        ticker["_sg_move"]  = candle_move  # pass confirmed move to _check
         _check(sym, ticker, "1m_sg")
         fired += 1
         time.sleep(0.1)
