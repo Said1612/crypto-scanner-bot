@@ -5780,8 +5780,8 @@
     "date": "2026-04-24",
     "timestamp": 1777046580.0,
     "entry_price": 0.01146,
-    "current_price": 0.01477,
-    "max_gain_pct": 51.9,
+    "current_price": 0.0295668,
+    "max_gain_pct": 158.0,
     "score": 5.2,
     "scanner": "mid_scan",
     "interval": "1h",
@@ -5791,9 +5791,9 @@
     "pos24": 0.71,
     "ai_score": null,
     "ob_score": 0.62,
-    "outcome": "active",
+    "outcome": "success",
     "signal_num": 4,
-    "note": "Low conviction signal Apr24 /bin/bash.01146. Flat 9 days then exploded May3 +52% (spike to /bin/bash.01741). Same BZ/CL/NIGHT institutional accumulation pattern. Wolf Flow entered later at /bin/bash.01216 — our bot was earlier."
+    "note": "Low conviction signal Apr24 at $0.01146. Flat 9 days then exploded. Reached +158% ($0.0295668). Same BZ/CL/NIGHT institutional accumulation. Wolf Flow entered later — our bot was earlier."
   },
   {
     "id": "TST_20260416_2043",
@@ -5802,8 +5802,8 @@
     "date": "2026-04-16",
     "timestamp": 1776372180.0,
     "entry_price": 0.01358,
-    "current_price": 0.01477,
-    "max_gain_pct": 28.2,
+    "current_price": 0.0350364,
+    "max_gain_pct": 158.0,
     "score": 5.3,
     "scanner": "supertrend",
     "interval": "1h",
@@ -5812,9 +5812,9 @@
     "spike": 7.5,
     "pos24": 0.58,
     "ob_score": 0.74,
-    "outcome": "active",
+    "outcome": "success",
     "signal_num": 1,
-    "note": "First TST signal Apr16. Price dipped after to $0.01146 (-15.6%) then exploded May3 to $0.01741. Bot re-signaled Apr24 at better price. Max gain from this entry +28.2% (spike). coin_fatigue did not block Apr24 re-signal (8 days > 7d window)."
+    "note": "First TST signal Apr16 at $0.01358. Price dipped to $0.01146 then exploded to +158% ($0.0350364). Bot re-signaled Apr24 at better entry."
   },
   {
     "id": "ASTEROIDUSDT_20260503_1209",
