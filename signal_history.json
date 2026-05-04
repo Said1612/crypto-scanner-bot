@@ -3763,16 +3763,17 @@
     "move_pct": 1.44,
     "funding": "bullish",
     "scanner": "main",
-    "outcome": "unknown",
-    "max_gain_pct": null,
+    "outcome": "success",
+    "max_gain_pct": 26.23,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
-    "note": null,
+    "note": "Supertrend Breakout Apr19 at $0.2585. Score 5.6, net +132.1K$. Appeared slow for 16 days then exploded to $0.3263 = +26.23%. Patience paid off.",
     "id": "ONDOUSDT_0.2585_2026-04-19 13:22:00",
     "tier": "Large",
     "market_bias": 0,
-    "timestamp": 1776604920
+    "timestamp": 1776604920,
+    "current_price": 0.3263
   },
   {
     "id": "REPAIUSDT_historical",
