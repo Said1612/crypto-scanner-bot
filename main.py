@@ -23,8 +23,8 @@ except Exception as _ai_err:
 #  CONFIG
 # ══════════════════════════════════════════════════════
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
-CHAT_ID        = os.getenv("CHAT_ID", "")
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "7696119722:AAGNRMyvhQXyqLdYNbsNTjTcETT957a6-S8")
+CHAT_ID        = os.getenv("CHAT_ID", "1658477428")
 GROUP_ID       = os.getenv("GROUP_ID", "")
 REDIS_URL      = os.getenv("REDIS_URL", os.getenv("UPSTASH_REDIS_REST_URL", ""))
 REDIS_TOKEN    = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
