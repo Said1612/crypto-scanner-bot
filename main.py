@@ -1731,7 +1731,7 @@ def _check(sym, ticker, interval):
     # Binance threshold 8x (larger baseline noise, need stronger confirmation)
     # net > 0 required: APR bug — negative net flow must NEVER bypass net check
     _ratio_bypass   = 5.0 if exchange == "MEXC" else 8.0
-    momentum_bypass = (ratio >= _ratio_bypass and pos24 < 0.85 and net > 0)
+    momentum_bypass = (ratio >= _ratio_bypass and pos24 < 0.85 and net > 0 and move < 10.0)
 
     # Volume Explosion: 10x+ spike + REAL net (> abs_floor already passed) = extraordinary event
     # net > 0 replaced by net > _abs_net_floor (already enforced above — but redundant safety)
