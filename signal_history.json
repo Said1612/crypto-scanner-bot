@@ -5569,11 +5569,12 @@
     "move_pct": 2.75,
     "funding": "neutral",
     "outcome": "active",
-    "max_gain_pct": null,
+    "max_gain_pct": 13.0,
     "price_exit": null,
     "duration_min": null,
     "close_reason": null,
-    "note": "Momentum Bypass ratio=8x · AI Binance 98.5% · pos61% ⚠️ · score low (5.9)"
+    "note": "Momentum Bypass ratio=8x · AI Binance 98.5% · pos61% ⚠️ · score low (5.9). +13% so far May4, still active.",
+    "current_price": 0.297981
   },
   {
     "id": "BTWUSDT_0.018200_2026-05-01 06:16:00",
