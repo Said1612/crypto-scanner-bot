@@ -5813,5 +5813,27 @@
     "outcome": "active",
     "signal_num": 1,
     "note": "First TST signal Apr16. Price dipped after to $0.01146 (-15.6%) then exploded May3 to $0.01741. Bot re-signaled Apr24 at better price. Max gain from this entry +28.2% (spike). coin_fatigue did not block Apr24 re-signal (8 days > 7d window)."
+  },
+  {
+    "id": "ASTEROIDUSDT_20260503_1209",
+    "sym": "ASTEROIDUSDT",
+    "exchange": "MEXC",
+    "date": "2026-05-03",
+    "timestamp": 1746274140.0,
+    "price_entry": 0.00031179,
+    "current_price": 0.0003585585,
+    "max_gain_pct": 15.0,
+    "score": 7.8,
+    "scanner": "volume_explosion",
+    "interval": "1m",
+    "net_flow": 18700,
+    "ratio": 3.1,
+    "spike": 19.2,
+    "pos24": 0.73,
+    "ai_score": 100.0,
+    "ob_score": 0.54,
+    "outcome": "success",
+    "signal_num": 1,
+    "note": "VOLUME EXPLOSION signal May3. AI 100% Promising Entry. +15% after entry. Bullish flow, ratio 3.1x, 19.2x volume. Order book balanced 54% bids."
   }
 ]
