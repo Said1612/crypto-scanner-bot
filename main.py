@@ -1376,62 +1376,65 @@ def _make_milestone_image(base, gain, entry, now_price, exchange):
     """Generate a dark card image showing coin name and gain % (Wolf Flow style)."""
     try:
         from PIL import Image, ImageDraw, ImageFont
-        import io
+        import io, math
 
-        W, H = 460, 260
-        BG   = (8, 10, 18)
-        img  = Image.new("RGB", (W, H), color=BG)
-        draw = ImageDraw.Draw(img)
+        W, H   = 700, 380
+        BG     = (0, 0, 0)
+        img    = Image.new("RGBA", (W, H), color=BG)
+        draw   = ImageDraw.Draw(img)
 
-        FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
-        try:
-            f_header = ImageFont.truetype(FONT, 14)
-            f_coin   = ImageFont.truetype(FONT, 32)
-            f_gain   = ImageFont.truetype(FONT, 72)
-            f_label  = ImageFont.truetype(FONT, 12)
-            f_price  = ImageFont.truetype(FONT, 18)
-        except Exception:
-            f_header = f_coin = f_gain = f_label = f_price = ImageFont.load_default()
-
-        # Header bar
-        img  = img.convert("RGBA")
-        draw = ImageDraw.Draw(img)
-        draw.rectangle([0, 0, W, 34], fill=(18, 20, 35, 255))
-        ex_color = (255, 200, 50) if exchange == "Binance" else (255, 140, 0)
-
-        # Skull emoji via NotoColorEmoji
+        FONT       = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
         EMOJI_FONT = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
-        skull_x = W // 2 - 72
+        try:
+            f_brand  = ImageFont.truetype(FONT, 18)
+            f_coin   = ImageFont.truetype(FONT, 62)
+            f_gain   = ImageFont.truetype(FONT, 108)
+            f_label  = ImageFont.truetype(FONT, 15)
+            f_price  = ImageFont.truetype(FONT, 28)
+        except Exception:
+            f_brand = f_coin = f_gain = f_label = f_price = ImageFont.load_default()
+
+        # Subtle diagonal lines background (Wolf Flow style)
+        for i in range(-H, W + H, 40):
+            draw.line([(i, 0), (i + H, H)], fill=(15, 15, 15), width=1)
+
+        # Top-left: skull + MAFIO SNIPER
+        skull_x = 20
         try:
             ef = ImageFont.truetype(EMOJI_FONT, 109)
             skull_img = Image.new("RGBA", (109, 109), (0, 0, 0, 0))
             ImageDraw.Draw(skull_img).text((0, 0), "💀", font=ef, embedded_color=True)
-            skull_small = skull_img.resize((20, 20), Image.LANCZOS)
-            img.paste(skull_small, (skull_x, 7), skull_small)
-            skull_x += 24
+            skull_s = skull_img.resize((28, 28), Image.LANCZOS)
+            img.paste(skull_s, (skull_x, 16), skull_s)
+            skull_x += 34
         except Exception:
             pass
-        draw.text((skull_x, 17), "MAFIO SNIPER", fill=ex_color, anchor="lm", font=f_header)
+        draw.text((skull_x, 30), "MAFIO SNIPER", fill=(255, 255, 255), anchor="lm", font=f_brand)
 
-        # Coin name
-        draw.text((W // 2, 72), f"{base}/USDT", fill=(220, 220, 255), anchor="mm", font=f_coin)
+        # Top-right: exchange label
+        ex_color = (50, 200, 255) if exchange == "Binance" else (255, 160, 50)
+        draw.text((W - 20, 30), f"MAFIO {exchange.upper()}", fill=ex_color, anchor="rm", font=f_brand)
 
-        # Gain — green for positive
-        gain_color = (80, 255, 140) if gain >= 0 else (255, 80, 80)
+        # Coin name — large white bold
+        draw.text((W // 2, 148), f"{base}/USDT", fill=(255, 255, 255), anchor="mm", font=f_coin)
+
+        # Gain — large colored text
+        gain_color = (160, 80, 255) if gain >= 0 else (255, 60, 60)
         gain_str   = f"+{gain:.2f}%" if gain >= 0 else f"{gain:.2f}%"
-        draw.text((W // 2, 158), gain_str, fill=gain_color, anchor="mm", font=f_gain)
+        draw.text((W // 2, 255), gain_str, fill=gain_color, anchor="mm", font=f_gain)
 
-        # Divider
-        draw.line([(30, 202), (W - 30, 202)], fill=(40, 45, 70), width=1)
+        # Divider line
+        draw.line([(40, 308), (W - 40, 308)], fill=(35, 35, 35), width=1)
 
-        # Footer: entry | current
-        draw.text((W // 4, 216), "ENTRY POSITION", fill=(120, 120, 160), anchor="mm", font=f_label)
-        draw.text((W // 4, 238), f"${_fp(entry)}", fill=(180, 180, 230), anchor="mm", font=f_price)
-        draw.text((3 * W // 4, 216), "CURRENT PRICE", fill=(120, 120, 160), anchor="mm", font=f_label)
-        draw.text((3 * W // 4, 238), f"${_fp(now_price)}", fill=gain_color, anchor="mm", font=f_price)
+        # Footer: entry | current price
+        lx, rx = W // 4, 3 * W // 4
+        draw.text((lx, 326), "ENTRY POSITION", fill=(100, 100, 120), anchor="mm", font=f_label)
+        draw.text((lx, 356), f"${_fp(entry)}", fill=(200, 200, 210), anchor="mm", font=f_price)
+        draw.text((rx, 326), "CURRENT PRICE",  fill=(100, 100, 120), anchor="mm", font=f_label)
+        draw.text((rx, 356), f"${_fp(now_price)}", fill=gain_color,  anchor="mm", font=f_price)
 
         buf = io.BytesIO()
-        img.save(buf, "PNG")
+        img.convert("RGB").save(buf, "PNG")
         return buf.getvalue()
     except Exception as e:
         log.warning("milestone image failed: %s", e)
