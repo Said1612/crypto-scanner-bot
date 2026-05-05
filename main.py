@@ -197,6 +197,7 @@ market_bias   = 0
 
 DAILY_LOG     = "daily_log.json"      # persists daily_results across restarts
 TRACKING_FILE = "tracking_state.json" # local fallback when Redis not configured
+REPORT_SENT_FILE = "report_sent.json" # dedup: prevents duplicate daily/weekly/monthly reports
 _signal_db : List[dict] = []    # ML training DB — loaded from SIGNAL_DB on start
 market_cvd    = 0.0
 _diag : Dict[str, int] = {}   # diagnostic: rejection counts per filter
@@ -3014,6 +3015,32 @@ def scan_quiet_accum(all_t):
 
 
 # ══════════════════════════════════════════════════════
+#  REPORT DEDUP — file-based lock prevents duplicate sends
+#  across multiple bot instances (nohup + systemd race)
+# ══════════════════════════════════════════════════════
+
+def _report_sent(key: str, report_type: str) -> bool:
+    try:
+        with open(REPORT_SENT_FILE) as f:
+            return json.load(f).get(report_type) == key
+    except Exception:
+        return False
+
+def _mark_report_sent(key: str, report_type: str):
+    try:
+        try:
+            with open(REPORT_SENT_FILE) as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+        data[report_type] = key
+        with open(REPORT_SENT_FILE, "w") as f:
+            json.dump(data, f)
+    except Exception as e:
+        log.debug("report_sent save: %s", e)
+
+
+# ══════════════════════════════════════════════════════
 #  MAIN
 # ══════════════════════════════════════════════════════
 
@@ -3093,22 +3120,28 @@ def main():
 
             # Daily — fires at REPORT_HOUR:00-04 UTC, once per day
             if _utc.hour == REPORT_HOUR and _utc.minute < 5 and _date_str != last_report_date:
-                last_report_date  = _date_str
-                last_report       = now
-                _last_report_time = now
-                send_daily_report()
+                last_report_date = _date_str
+                if not _report_sent(_date_str, "daily"):
+                    _mark_report_sent(_date_str, "daily")
+                    last_report       = now
+                    _last_report_time = now
+                    send_daily_report()
 
             # Weekly — fires Sunday at REPORT_HOUR:05-09 UTC, once per week
             if (_utc.weekday() == 6 and _utc.hour == REPORT_HOUR
                     and 5 <= _utc.minute < 10 and _week_str != last_weekly_date):
                 last_weekly_date = _week_str
-                send_weekly_report()
+                if not _report_sent(_week_str, "weekly"):
+                    _mark_report_sent(_week_str, "weekly")
+                    send_weekly_report()
 
             # Monthly — fires on 1st of month at REPORT_HOUR:10-14 UTC, once per month
             if (_utc.day == 1 and _utc.hour == REPORT_HOUR
                     and 10 <= _utc.minute < 15 and _month_str != last_monthly_date):
                 last_monthly_date = _month_str
-                send_monthly_report()
+                if not _report_sent(_month_str, "monthly"):
+                    _mark_report_sent(_month_str, "monthly")
+                    send_monthly_report()
 
             poll_telegram()   # check for /report and other commands
             fast_scan(all_t)
