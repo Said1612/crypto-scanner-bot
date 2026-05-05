@@ -185,6 +185,7 @@ last_slow     = 0.0
 last_super    = 0.0
 last_accum    = 0.0
 last_sg       = 0.0
+last_sector   = 0.0
 last_bias_log = 0.0
 ACCUM_SCAN_S  = 300   # every 5 min
 last_report        = 0.0   # last daily report sent (unix ts)
@@ -208,6 +209,8 @@ FUNDING_TTL          = 300   # refresh funding rate every 5 min
 _signal_dedup        : Dict[str, float] = {}  # {sym: ts} — 60s dedup window (FAST_SCAN_S retrigger guard)
 _alerted_price       : Dict[str, float] = {}  # {sym: price} — frozen data guard (MFT type)
 _ms_dedup            : Dict[str, float] = {}  # {sym_ms: ts} — prevents duplicate milestone sends (multiple instances guard)
+_sector_heat_prev    : Dict[str, float] = {}  # previous heat per sector
+_sector_alerted      : Dict[str, float] = {}  # {sector: last_alert_ts}
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -3015,6 +3018,258 @@ def scan_quiet_accum(all_t):
 
 
 # ══════════════════════════════════════════════════════
+#  SECTOR LIQUIDITY SCANNER — standalone, no changes to bot strategy
+#  Detects sector rotation and alerts when liquidity flows into a sector
+#  Runs every 5 min, never calls _check(), never modifies thresholds
+# ══════════════════════════════════════════════════════
+
+SECTOR_SCAN_S         = 300   # every 5 min
+SECTOR_HEAT_MIN       = 4.0   # heat threshold to trigger alert
+SECTOR_ALERT_COOLDOWN = 3600  # 1h between alerts for same sector
+
+# Comprehensive sector registry — coin base → sector name
+# Priority: ecosystem-specific > general (DOGS→TON Eco not Meme)
+SECTOR_REGISTRY: Dict[str, str] = {
+    # 🐸 Meme
+    "DOGE":"Meme","SHIB":"Meme","PEPE":"Meme","FLOKI":"Meme",
+    "TRUMP":"Meme","MELANIA":"Meme","FARTCOIN":"Meme","TURBO":"Meme",
+    "POPCAT":"Meme","NEIRO":"Meme","BOME":"Meme","PNUT":"Meme",
+    "GIGGLE":"Meme","GIGA":"Meme","BABYDOGE":"Meme","MOG":"Meme",
+    "GOAT":"Meme","MEME":"Meme","SWARMS":"Meme","COW":"Meme",
+    "HIPPO":"Meme","TST":"Meme","BROCCOLI":"Meme","PLAY":"Meme",
+    "VINE":"Meme","ACT":"Meme","MOODENG":"Meme","BRETT":"Meme",
+    "SPX":"Meme","SLERF":"Meme","WEN":"Meme","AIDOGE":"Meme",
+    "LADYS":"Meme","MYRO":"Meme","PONKE":"Meme","WOJAK":"Meme",
+
+    # 🧱 Layer 1
+    "ETH":"Layer1","ADA":"Layer1","AVAX":"Layer1","ATOM":"Layer1",
+    "NEAR":"Layer1","ALGO":"Layer1","FTM":"Layer1","ONE":"Layer1",
+    "HBAR":"Layer1","XTZ":"Layer1","EOS":"Layer1","TRX":"Layer1",
+    "STX":"Layer1","EGLD":"Layer1","THETA":"Layer1","KAVA":"Layer1",
+    "ZIL":"Layer1","ICX":"Layer1","WAVES":"Layer1","CELO":"Layer1",
+    "FLOW":"Layer1","MINA":"Layer1","ICP":"Layer1","APT":"Layer1",
+    "SUI":"Layer1","SEI":"Layer1","INJ":"Layer1","TIA":"Layer1",
+    "HIVE":"Layer1","STEEM":"Layer1","LUNC":"Layer1","ROSE":"Layer1",
+    "ZETA":"Layer1","KAS":"Layer1","KASPA":"Layer1","BEAM":"Layer1",
+    "MONAD":"Layer1","CFX":"Layer1","CANTO":"Layer1","EVMOS":"Layer1",
+    "ALEO":"Layer1","BERA":"Layer1","SONIC":"Layer1","ECLIPSE":"Layer1",
+
+    # ⚡ Layer 2
+    "MATIC":"Layer2","ARB":"Layer2","OP":"Layer2","ZK":"Layer2",
+    "STRK":"Layer2","IMX":"Layer2","METIS":"Layer2","BOBA":"Layer2",
+    "CELR":"Layer2","LRC":"Layer2","SKL":"Layer2","MANTA":"Layer2",
+    "TAIKO":"Layer2","MODE":"Layer2","CYBER":"Layer2","XAI":"Layer2",
+    "BLAST":"Layer2","LINEA":"Layer2","SCROLL":"Layer2","ZKSYNC":"Layer2",
+
+    # 💎 DeFi
+    "UNI":"DeFi","AAVE":"DeFi","COMP":"DeFi","MKR":"DeFi",
+    "CRV":"DeFi","SUSHI":"DeFi","1INCH":"DeFi","BAL":"DeFi",
+    "SNX":"DeFi","YFI":"DeFi","CVX":"DeFi","FXS":"DeFi",
+    "JUP":"DeFi","CAKE":"DeFi","BAKE":"DeFi","DODO":"DeFi",
+    "PERP":"DeFi","GMX":"DeFi","PENDLE":"DeFi","RDNT":"DeFi",
+    "GNS":"DeFi","KWENTA":"DeFi","LYRA":"DeFi","DOPEX":"DeFi",
+    "VELA":"DeFi","DYDX":"DeFi","OSMO":"DeFi","ASTRO":"DeFi",
+    "BANANA":"DeFi","ETHFI":"DeFi","ENA":"DeFi","USDe":"DeFi",
+
+    # 🎮 GameFi
+    "AXS":"GameFi","SAND":"GameFi","MANA":"GameFi","ILV":"GameFi",
+    "GALA":"GameFi","ENJ":"GameFi","TLM":"GameFi","ALICE":"GameFi",
+    "MAGIC":"GameFi","SLP":"GameFi","SKILL":"GameFi","ATLAS":"GameFi",
+    "POLIS":"GameFi","GODS":"GameFi","RFOX":"GameFi","DERC":"GameFi",
+    "FEVR":"GameFi","SPS":"GameFi","PRIME":"GameFi","PIXEL":"GameFi",
+    "PORTAL":"GameFi","YGG":"GameFi","GHST":"GameFi","RON":"GameFi",
+    "FF":"GameFi","VOXEL":"GameFi","D":"GameFi","ECHELON":"GameFi",
+    "SHRAPNEL":"GameFi","BIGTIME":"GameFi","GUILD":"GameFi","PYR":"GameFi",
+
+    # 🤖 AI / Data
+    "FET":"AI","AGIX":"AI","OCEAN":"AI","TAO":"AI","RENDER":"AI",
+    "GRT":"AI","NMR":"AI","ARKM":"AI","WLD":"AI","AIOZ":"AI",
+    "RSS3":"AI","ALI":"AI","ORAI":"AI","VIRTUAL":"AI","AI16Z":"AI",
+    "PRIME":"AI","GRASS":"AI","OPML":"AI","PAAL":"AI","MYSHELL":"AI",
+    "MASA":"AI","DRIA":"AI","OLAS":"AI","GIZA":"AI","VANA":"AI",
+
+    # 🔗 Oracle / Infrastructure
+    "LINK":"Oracle","BAND":"Oracle","API3":"Oracle","DIA":"Oracle",
+    "TRB":"Oracle","UMA":"Oracle","ZRX":"Oracle","PYTH":"Oracle",
+    "SUPRA":"Oracle","NEST":"Oracle","PRCL":"Oracle","WITNET":"Oracle",
+
+    # 🗂️ Storage / Data
+    "FIL":"Storage","AR":"Storage","STORJ":"Storage","BLZ":"Storage",
+    "SC":"Storage","HOT":"Storage","NKN":"Storage","CRUST":"Storage",
+    "BNB_STORAGE":"Storage",
+
+    # 🖼️ NFT / Metaverse
+    "APE":"NFT","BLUR":"NFT","LOOKS":"NFT","X2Y2":"NFT","RARE":"NFT",
+    "SUPER":"NFT","WAXP":"NFT","AUDIO":"NFT","CHZ":"NFT","GALAX":"NFT",
+    "BOSON":"NFT","WHALE":"NFT","NFTX":"NFT","ARCADE":"NFT",
+
+    # 💰 Payments / Remittance
+    "XRP":"Payments","XLM":"Payments","LTC":"Payments","BCH":"Payments",
+    "DASH":"Payments","NANO":"Payments","VET":"Payments","BTT":"Payments",
+    "IOTA":"Payments","MIOTA":"Payments","XDC":"Payments","COTI":"Payments",
+    "QASH":"Payments","UTK":"Payments","NULS":"Payments",
+
+    # 🔒 Privacy
+    "XMR":"Privacy","ZEC":"Privacy","SCRT":"Privacy","DUSK":"Privacy",
+    "KEEP":"Privacy","FIRO":"Privacy","OXEN":"Privacy","BEAM_P":"Privacy",
+    "GRIN":"Privacy","DASH_P":"Privacy",
+
+    # 🏦 Exchange Token
+    "BNB":"Exchange","CRO":"Exchange","FTT":"Exchange","HT":"Exchange",
+    "MX":"Exchange","WOO":"Exchange","BGB":"Exchange","LEO":"Exchange",
+
+    # 🔵 TON Ecosystem
+    "TON":"TON Eco","NOT":"TON Eco","DOGS":"TON Eco","HMSTR":"TON Eco",
+    "CATI":"TON Eco","STON":"TON Eco","SCALE":"TON Eco","GRAM":"TON Eco",
+    "JETTON":"TON Eco","DFC":"TON Eco",
+
+    # ☀️ Solana Ecosystem
+    "SOL":"SOL Eco","BONK":"SOL Eco","WIF":"SOL Eco","JITO":"SOL Eco",
+    "ORCA":"SOL Eco","RAY":"SOL Eco","DRIFT":"SOL Eco","ZEUS":"SOL Eco",
+    "IO":"SOL Eco","CLOUD":"SOL Eco","SLERF":"SOL Eco","POPCAT":"SOL Eco",
+    "WEN":"SOL Eco","PONKE":"SOL Eco","BRET":"SOL Eco","MYRO":"SOL Eco",
+
+    # 🔶 BNB Ecosystem
+    "CAKE":"BNB Eco","BAKE":"BNB Eco","XVS":"BNB Eco","ALPACA":"BNB Eco",
+    "BELT":"BNB Eco","SFUND":"BNB Eco","BIFI":"BNB Eco","RABBIT":"BNB Eco",
+
+    # 🌊 Liquid Staking / ETH Eco
+    "LDO":"LST","RPL":"LST","ANKR":"LST","SSV":"LST","SWISE":"LST",
+    "FIS":"LST","ETHX":"LST","STAFI":"LST","LSETH":"LST","CBETH":"LST",
+
+    # 💼 RWA (Real World Assets)
+    "ONDO":"RWA","PAXG":"RWA","CFG":"RWA","MPL":"RWA","TRU":"RWA",
+    "CPOOL":"RWA","ACRED":"RWA","POLYX":"RWA","GOLDFINCH":"RWA",
+
+    # 🌐 Web3 / Social / Identity
+    "ENS":"Web3","MASK":"Web3","DESO":"Web3","GAL":"Web3","CYBER":"Web3",
+    "CYB":"Web3","LENS":"Web3","FARCASTER":"Web3","PUSH":"Web3",
+
+    # 🛡️ ZK / Zero Knowledge
+    "STRK":"ZK","MANTA":"ZK","TAIKO":"ZK","ALEO":"ZK","AZTEC":"ZK",
+    "SCROLL":"ZK","PLONK":"ZK","RISC0":"ZK","GEVULOT":"ZK",
+
+    # 🌍 Interoperability / Cross-chain
+    "DOT":"Interop","W":"Interop","AXL":"Interop","RUNE":"Interop",
+    "CELR":"Interop","SYN":"Interop","HOP":"Interop","LI":"Interop",
+    "MULTICHAIN":"Interop","STARGATE":"Interop","STG":"Interop",
+
+    # 📡 DePIN
+    "HNT":"DePIN","MOBILE":"DePIN","IOT":"DePIN","IOTX":"DePIN",
+    "AIOZ":"DePIN","WIFI":"DePIN","DIMO":"DePIN","NATIX":"DePIN",
+    "XNET":"DePIN","GEODNET":"DePIN","SRCX":"DePIN","ROAM":"DePIN",
+
+    # 🏆 Sports / Fan Token
+    "CHZ":"Sports","SANTOS":"Sports","BAR":"Sports","PSG":"Sports",
+    "ACM":"Sports","JUV":"Sports","CITY":"Sports","OG":"Sports",
+    "AFC":"Sports","ALPINE":"Sports","PORTO":"Sports","LAZ":"Sports",
+}
+
+SECTOR_ICONS: Dict[str, str] = {
+    "Meme":"🐸","Layer1":"🧱","Layer2":"⚡","DeFi":"💎",
+    "GameFi":"🎮","AI":"🤖","Oracle":"🔗","Storage":"🗂️",
+    "NFT":"🖼️","Payments":"💰","Privacy":"🔒","Exchange":"🏦",
+    "TON Eco":"🔵","SOL Eco":"☀️","BNB Eco":"🔶","LST":"🌊",
+    "RWA":"💼","Web3":"🌐","ZK":"🛡️","Interop":"🌍",
+    "DePIN":"📡","Sports":"🏆","Other":"🔮",
+}
+
+
+def scan_sector_liquidity(all_t):
+    """
+    Standalone sector rotation scanner.
+    Completely independent — never calls _check(), never modifies thresholds.
+    Detects when liquidity flows into a sector and sends a Telegram alert.
+    """
+    now = time.time()
+
+    # Build sector → coins map from live ticker data
+    sector_data: Dict[str, list] = {}
+    for sym, t in all_t.items():
+        if t["vol"] < 100_000:   # ignore dust-volume coins
+            continue
+        base = sym[:-4] if sym.endswith("USDT") else sym.replace("USDT", "")
+        sector = SECTOR_REGISTRY.get(base, "Other")
+        sector_data.setdefault(sector, []).append({
+            "base":     base,
+            "change":   t["change"],
+            "vol":      t["vol"],
+            "exchange": t["exchange"],
+        })
+
+    # Calculate heat score for each sector (min 2 tracked coins)
+    heat_scores: Dict[str, dict] = {}
+    for sector, coins in sector_data.items():
+        if sector == "Other" or len(coins) < 2:
+            continue
+        movers = [c for c in coins if c["change"] >= 5.0]
+        if not movers:
+            continue
+        breadth    = len(movers) / len(coins)
+        avg_change = sum(c["change"] for c in movers) / len(movers)
+        total_vol  = sum(c["vol"] for c in coins)
+        heat       = round(breadth * avg_change, 2)
+        top        = sorted(movers, key=lambda x: -x["change"])[:4]
+        heat_scores[sector] = {
+            "heat":       heat,
+            "breadth":    breadth,
+            "avg_change": avg_change,
+            "total_vol":  total_vol,
+            "movers":     len(movers),
+            "total":      len(coins),
+            "top":        top,
+        }
+
+    # Log top 5 sectors every cycle
+    ranked = sorted(heat_scores.items(), key=lambda x: -x[1]["heat"])
+    if ranked:
+        top_str = " | ".join(
+            f"{SECTOR_ICONS.get(s,'🔮')}{s}={d['heat']:.1f}"
+            f"({d['movers']}/{d['total']})"
+            for s, d in ranked[:5]
+        )
+        log.info("SECTOR: %s", top_str)
+
+    # Alert on newly hot or surging sectors
+    for sector, data in ranked:
+        heat = data["heat"]
+        prev = _sector_heat_prev.get(sector, 0.0)
+        last_alert = _sector_alerted.get(sector, 0.0)
+
+        is_new_hot = prev < SECTOR_HEAT_MIN and heat >= SECTOR_HEAT_MIN
+        is_surge   = (prev >= SECTOR_HEAT_MIN and heat >= SECTOR_HEAT_MIN
+                      and heat >= prev * 1.5 and heat >= SECTOR_HEAT_MIN * 1.5)
+
+        if (is_new_hot or is_surge) and now - last_alert >= SECTOR_ALERT_COOLDOWN:
+            _sector_alerted[sector] = now
+            icon    = SECTOR_ICONS.get(sector, "🔮")
+            leaders = " · ".join(
+                f"{c['base']} *+{c['change']:.1f}%*" for c in data["top"]
+            )
+            msg = (
+                f"{icon} *{sector}* — سيولة نشطة\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"📊 {data['movers']}/{data['total']} عملة ترتفع "
+                f"({int(data['breadth']*100)}%)\n"
+                f"📈 متوسط: *+{data['avg_change']:.1f}%*\n"
+                f"💰 حجم القطاع: *{_fv(data['total_vol'])}$*\n"
+                f"🚀 القادة: {leaders}\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"⚡ راقب عملات هذا القطاع"
+            )
+            send(msg)
+            log.info("SECTOR ALERT %s heat=%.1f (prev=%.1f) breadth=%.0f%% vol=%s",
+                     sector, heat, prev, data["breadth"] * 100, _fv(data["total_vol"]))
+
+    # Update state
+    for sector, data in heat_scores.items():
+        _sector_heat_prev[sector] = data["heat"]
+    for sector in list(_sector_heat_prev):
+        if sector not in heat_scores:
+            _sector_heat_prev[sector] = 0.0
+
+
+# ══════════════════════════════════════════════════════
 #  REPORT DEDUP — file-based lock prevents duplicate sends
 #  across multiple bot instances (nohup + systemd race)
 # ══════════════════════════════════════════════════════
@@ -3045,7 +3300,7 @@ def _mark_report_sent(key: str, report_type: str):
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow, last_super, last_accum, last_sg, last_report, last_report_date, last_weekly_date, last_monthly_date
+    global last_fast, last_slow, last_super, last_accum, last_sg, last_sector, last_report, last_report_date, last_weekly_date, last_monthly_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     register_commands()
@@ -3065,7 +3320,8 @@ def main():
         "📊 Tiers: Micro / Small / Mid / Large cap\n"
         "📈 Market Bias: Breadth + CVD + Taker-buy\n"
         "💰 Funding Rate: Bullish/Bearish detection\n"
-        f"🔕 Cooldown: {COOLDOWN//3600}h per coin"
+        f"🔕 Cooldown: {COOLDOWN//3600}h per coin\n"
+        f"🌊 Sector Liquidity: every {SECTOR_SCAN_S//60}min — {len(set(SECTOR_REGISTRY.values()))} sectors"
     )
 
     while True:
@@ -3168,6 +3424,11 @@ def main():
             if now - last_sg >= SLEEP_GIANT_S:
                 last_sg = now
                 scan_sleeping_giant(all_t)
+
+            global last_sector
+            if now - last_sector >= SECTOR_SCAN_S:
+                last_sector = now
+                scan_sector_liquidity(all_t)
 
         except KeyboardInterrupt:
             log.info("Stopped."); break
