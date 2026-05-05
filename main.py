@@ -1858,6 +1858,11 @@ def _check(sym, ticker, interval):
         if _pre_ratio < 20.0 and not _sg_bypass:
             _rej("high_pos"); return
 
+    # High position + weak volume = false signal (我踏马来了 pattern)
+    # Coin already moved up in range but without real volume explosion = chasing
+    if pos24 > 0.65 and spike < 3.0 and not interval.endswith("_sg"):
+        _rej("high_pos_low_vol"); return
+
     # Weak top filter: very high in range + flat move = exhaustion, not breakout
     # Raised from 0.62→0.75 to avoid blocking mid-range breakouts
     # Sleeping giant bypass: flat coins always show high pos24 due to tiny daily range
@@ -1980,6 +1985,11 @@ def _check(sym, ticker, interval):
     if momentum_bypass and ob_spot < 0.45:
         momentum_bypass = False
         log.debug("MOMENTUM_BYPASS cancelled %s ob=%.0f%% (seller-dominated OB)", sym, ob_spot * 100)
+    # QUBIC pattern: MEXC momentum bypass requires real buyer dominance (≥62% bids)
+    # ratio can be high on illiquid MEXC coins without real OB support
+    if momentum_bypass and exchange == "MEXC" and ob_spot < 0.62:
+        momentum_bypass = False
+        log.debug("MOMENTUM_BYPASS cancelled %s MEXC ob=%.0f%% < 62%%", sym, ob_spot * 100)
     # ob_sellers threshold: 60% fixed — all winners had ≥60% bids (REPAI=60%, BLINKY=68%)
     # BEAT=46% and RIVER=48% were losers — sub-60% bids = no real buyer conviction
     _ob_min_spot = 0.60
