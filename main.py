@@ -181,6 +181,7 @@ daily_results : List[dict]       = []   # completed signals for daily report
 daily_diag    : Dict[str, int]   = {}   # accumulated filter rejections for the day
 last_fast     = 0.0
 last_mid      = 0.0
+last_bo       = 0.0
 last_slow     = 0.0
 last_super    = 0.0
 last_accum    = 0.0
@@ -1615,10 +1616,11 @@ def _check(sym, ticker, interval):
 
     # Skip already pumped — MEXC micro-caps: allow up to 70% (REDO +56% still valid)
     # Binance: allow up to 80% — matches slow_scan pool limit; liquid coins (FF/ILV/LPT) sustain bigger moves
+    # 1h_bo (breakout): bypass — DOGS at +90% should NOT be blocked here
     _max_pump = 70.0 if exchange == "MEXC" else 80.0
     h24, l24 = ticker["high24"], ticker["low24"]
     range_pump = (h24 - l24) / l24 * 100 if l24 > 0 else 0
-    if change > _max_pump or range_pump > 200.0:
+    if (change > _max_pump or range_pump > 200.0) and interval != "1h_bo":
         _rej("max_pump"); return
     if now - alerted.get(sym, 0) < COOLDOWN: _rej("cooldown"); return
 
@@ -1672,7 +1674,7 @@ def _check(sym, ticker, interval):
     else:
         _late_pct = 0.97   # Binance: only block absolute top 3% of 24h range
     rng = ticker["high24"] - ticker["low24"]
-    if rng > 0 and (price - ticker["low24"]) / rng > _late_pct and not _sector_mom_pre:
+    if rng > 0 and (price - ticker["low24"]) / rng > _late_pct and not _sector_mom_pre and interval != "1h_bo":
         _rej("late_entry"); return
 
     # ── Quick vol floor (no API call) ─────────────────────────────────────
@@ -1688,7 +1690,7 @@ def _check(sym, ticker, interval):
     # Lighter guard — pos_limit + late_entry handle true late entries.
     # MEXC: Micro=120% (micro-caps can 2x and still be early), Large=70%
     # Binance: slightly wider (liquid large-caps sustain longer trends)
-    if ticker["low24"] > 0:
+    if ticker["low24"] > 0 and interval != "1h_bo":
         _rise_pct = (price - ticker["low24"]) / ticker["low24"] * 100
         if exchange == "Binance":
             _dist_max = {"Micro": 130.0, "Small": 100.0, "Mid": 80.0, "Large": 70.0}.get(tier["name"], 80.0)
@@ -1700,7 +1702,7 @@ def _check(sym, ticker, interval):
     # ── Step 1: Klines FIRST (1 API call — main filter) ──────────────────
     # limit=50: gives stable EMA20 (30 seed + 20 rolling points)
     # "1m_sg" = sleeping giant: fetch 1m klines but with relaxed move threshold
-    _kl_fetch = "1m" if interval == "1m_sg" else interval
+    _kl_fetch = "1m" if interval == "1m_sg" else ("1h" if interval == "1h_bo" else interval)
     candles = fetch_klines(sym, base_url, interval=_kl_fetch, limit=50)
     if len(candles) < 10: _rej("no_klines"); return
 
@@ -1795,7 +1797,7 @@ def _check(sym, ticker, interval):
 
     # ── Pre-check real ratio for Super-Ratio Bypass ────────────────────
     _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
-                                            minutes=60 if interval in ("60m", "1h") else 10)
+                                            minutes=60 if interval in ("60m", "1h", "1h_bo") else 10)
     _pre_ratio = _pre_buy / _pre_sell if _pre_sell > 0 else 99.0
     super_ratio = _pre_ratio >= 20.0
     effective_spike_min = 1.5 if super_ratio else spike_min
@@ -1854,20 +1856,22 @@ def _check(sym, ticker, interval):
     elif pos24 > ctx["pos_limit"]:
         # BLINKY pattern: very high ratio (≥20x) overrides position limit
         # Sleeping Giant: flat coin with tiny daily range — high pos24 is misleading
+        # Breakout (1h_bo): high pos24 IS the signal — DOGS/TST at new 24h highs is the point
         _sg_bypass = (interval == "1m_sg" and spike >= 20.0)
-        if _pre_ratio < 20.0 and not _sg_bypass:
+        _bo_bypass = (interval == "1h_bo")
+        if _pre_ratio < 20.0 and not _sg_bypass and not _bo_bypass:
             _rej("high_pos"); return
 
     # High position + weak volume = false signal (我踏马来了 pattern)
     # Coin already moved up in range but without real volume explosion = chasing
-    if pos24 > 0.65 and spike < 3.0 and not interval.endswith("_sg"):
+    if pos24 > 0.65 and spike < 3.0 and not interval.endswith("_sg") and interval != "1h_bo":
         _rej("high_pos_low_vol"); return
 
     # Weak top filter: very high in range + flat move = exhaustion, not breakout
     # Raised from 0.62→0.75 to avoid blocking mid-range breakouts
     # Sleeping giant bypass: flat coins always show high pos24 due to tiny daily range
     _weak_move_thr = 0.8 if exchange == "Binance" else 1.0
-    if pos24 > 0.75 and ratio_min > 0 and move < _weak_move_thr and not (interval == "1m_sg" and spike >= 20.0):
+    if pos24 > 0.75 and ratio_min > 0 and move < _weak_move_thr and not (interval == "1m_sg" and spike >= 20.0) and interval != "1h_bo":
         _rej("weak_top"); return
 
     # ── Step 2: Real buy/sell from aggTrades (reuse pre-fetched data) ───
@@ -1897,7 +1901,7 @@ def _check(sym, ticker, interval):
     # Without this fix, fast_scan BLOCKS real flash pumps (REPAI/BLINKY/NEOS type)
     if exchange == "MEXC" and vol_24h > 0:
         _flow_ratio = (buy_v + sell_v) / vol_24h
-        _wash_thr = 0.60 if interval in ("60m", "1h") else 0.90
+        _wash_thr = 0.60 if interval in ("60m", "1h", "1h_bo") else 0.90
         if _flow_ratio > _wash_thr:
             log.debug("WASH_TRADE skip %s flow_ratio=%.0f%% thr=%.0f%%",
                       sym, _flow_ratio * 100, _wash_thr * 100)
@@ -1929,7 +1933,7 @@ def _check(sym, ticker, interval):
     # Problem: same $20K net flow means nothing on QNT ($20M/day) but is huge on XNY ($650K/day)
     # Formula: (net scaled to 1h) / (vol_24h / 24) → how many "normal hours" of buying
     # Examples from real signals: XNY=0.5x(+25%), BZ=2.5x(+23%), CL=2.9x(+36%), QNT=0.02x(stagnant)
-    _agg_min      = 60 if interval in ("60m", "1h") else 10
+    _agg_min      = 60 if interval in ("60m", "1h", "1h_bo") else 10
     _net_1h       = net * (60.0 / _agg_min)                          # scale to 1h equivalent
     _hourly_vol   = vol_24h / 24.0
     net_intensity = _net_1h / _hourly_vol if _hourly_vol > 0 else 0
@@ -2064,6 +2068,8 @@ def _check(sym, ticker, interval):
         scanner = "sleeping_giant"
     elif interval == "5m":
         scanner = "mid"
+    elif interval == "1h_bo":
+        scanner = "breakout"
     else:
         scanner = "slow"
     _, badge = _register_confirm(sym, scanner)
@@ -2399,6 +2405,34 @@ def mid_scan(all_t):
         _kl = "5m"   # 5m klines: spike shows in 5-10 min, not 60 min
         _check(sym, ticker, _kl)
         time.sleep(0.08)
+
+
+# ══════════════════════════════════════════════════════
+#  BREAKOUT SCANNER — 2min, 1h klines (DOGS/TST pattern)
+#  Catches Binance Mid/Large coins making new highs that slow_scan misses:
+#  - slow_scan pool excludes change > 80% (DOGS at +90% never enters pool)
+#  - high_pos/late_entry/far_from_low filters block coins at top of 24h range
+#  Uses interval "1h_bo" which bypasses those position filters inside _check()
+# ══════════════════════════════════════════════════════
+
+BREAKOUT_SCAN_S = 120   # every 2 min
+
+def scan_breakout(all_t):
+    """
+    Catches Binance Mid/Large breakouts that slow_scan misses due to pump_limit and
+    position filters. Requires real 1h volume spike + net flow to confirm the move.
+    Pool: vol >= $3M, 24h change 15-150% (coins already moving but not over-extended).
+    """
+    binance_t = {s: t for s, t in all_t.items() if t["exchange"] == "Binance"}
+    candidates = sorted(
+        [(s, t) for s, t in binance_t.items()
+         if t["vol"] >= 3_000_000 and 15.0 <= t["change"] <= 150.0],
+        key=lambda x: -x[1]["change"]
+    )[:60]
+    log.info("scan_breakout: %d candidates (Binance Mid/Large breakouts)", len(candidates))
+    for sym, ticker in candidates:
+        _check(sym, ticker, "1h_bo")
+        time.sleep(0.12)
 
 
 # ══════════════════════════════════════════════════════
@@ -2984,7 +3018,7 @@ def scan_quiet_accum(all_t):
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow, last_super, last_accum, last_sg, last_report, last_report_date, last_weekly_date, last_monthly_date
+    global last_fast, last_mid, last_bo, last_slow, last_super, last_accum, last_sg, last_report, last_report_date, last_weekly_date, last_monthly_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     register_commands()
@@ -2996,11 +3030,12 @@ def main():
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
         f"📡 Exchange: *MEXC* 🟠{'  +  *Binance* 🟡' if USE_BINANCE else ''}\n"
-        f"⚡ Fast scan (1m):   every {FAST_SCAN_S}s   δ≥{FAST_TICKER_MOVE}%\n"
-        f"😴 Sleep Giant (1m): every {SLEEP_GIANT_S}s  vol≥20x flat coins\n"
-        f"🎯 Mid scan  (5m):   every {MID_SCAN_S}s   top 60 movers\n"
-        f"📊 Slow scan (1h):   every {SLOW_SCAN_S//60}min\n"
-        f"📈 Super scan (1h):  every {SUPER_SCAN_S//60}min — Supertrend flip\n"
+        f"⚡ Fast scan (1m):     every {FAST_SCAN_S}s   δ≥{FAST_TICKER_MOVE}%\n"
+        f"😴 Sleep Giant (1m):  every {SLEEP_GIANT_S}s  vol≥20x flat coins\n"
+        f"🎯 Mid scan  (5m):    every {MID_SCAN_S}s   top 60 movers\n"
+        f"🚀 Breakout scan (1h): every {BREAKOUT_SCAN_S}s  Binance ≥$3M vol 15-150%\n"
+        f"📊 Slow scan (1h):    every {SLOW_SCAN_S//60}min\n"
+        f"📈 Super scan (1h):   every {SUPER_SCAN_S//60}min — Supertrend flip\n"
         "📊 Tiers: Micro / Small / Mid / Large cap\n"
         "📈 Market Bias: Breadth + CVD + Taker-buy\n"
         "💰 Funding Rate: Bullish/Bearish detection\n"
@@ -3083,6 +3118,11 @@ def main():
             if now - last_mid >= MID_SCAN_S:
                 last_mid = now
                 mid_scan(all_t)
+
+            global last_bo
+            if now - last_bo >= BREAKOUT_SCAN_S:
+                last_bo = now
+                scan_breakout(all_t)
 
             if now - last_slow >= SLOW_SCAN_S:
                 last_slow = now
