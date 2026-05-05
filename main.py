@@ -2407,12 +2407,12 @@ def mid_scan(all_t):
         key=lambda x: -x[1]["change"]
     )[:80]
 
-    # DOGS fix: top 30 Binance Mid/Large by volume (vol >= $10M, change >= 1%)
-    # A large-cap coin at +5% change falls outside the top-80 by change but its
-    # $55M daily volume already signals real interest — scan it regardless of rank
+    # DOGS fix: top 30 Binance Mid/Large by volume (vol >= $10M, change >= 0%)
+    # A large-cap coin at +0% change falls outside the top-80 by change but its
+    # volume already signals real interest — scan it regardless of change rank
     by_vol_bn = sorted(
         [(s, t) for s, t in all_t.items()
-         if t["exchange"] == "Binance" and t["vol"] >= 10_000_000 and 1.0 <= t["change"] <= 70.0],
+         if t["exchange"] == "Binance" and t["vol"] >= 10_000_000 and 0.0 <= t["change"] <= 70.0],
         key=lambda x: -x[1]["vol"]
     )[:30]
 
@@ -2788,9 +2788,11 @@ def scan_sleeping_giant(all_t):
             last_ratio = last_vol / avg_1m_vol
             prev_ratio = prev_vol / avg_1m_vol
 
-            # Primary: last completed candle ≥ 20x average 1m volume
-            # Secondary: previous candle ≥ 1.5x (PARTI pattern: flat then single explosion)
-            if last_ratio < 20.0 or prev_ratio < 1.5:
+            # Primary spike threshold — lower for Binance Large/Mid (vol >= $10M)
+            # Large caps accumulate with 10-15x spike (DOGS: $61M/day, 10x = $610K extra)
+            # Small/Micro caps need 20x to filter noise (tiny baseline makes 5x meaningless)
+            _sg_spike_min = 10.0 if ticker.get("exchange") == "Binance" and ticker["vol"] >= 10_000_000 else 20.0
+            if last_ratio < _sg_spike_min or prev_ratio < 1.5:
                 continue
 
             # Price move in last candle: started (≥ 0.05%) but not done (≤ 6%)
