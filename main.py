@@ -849,13 +849,17 @@ def _calc_score(pos24, net, net_min, ob_spot, spike):
     spike_pts = min(2.0, spike / 10.0 * 2.0)                             # 0-2
     return round(min(10.0, pos_pts + net_pts + bids_pts + spike_pts), 1)
 
-def _calc_tp_sl(price, high24, low24, spike, score, exchange, is_moonshot=False, vol_explosion=False):
+def _calc_tp_sl(price, high24, low24, spike, score, exchange, is_moonshot=False, vol_explosion=False, is_flash=False):
     """Calculate TP1/TP2/TP3 and SL based on each coin's volatility and signal strength."""
     rng = high24 - low24
     daily_vol_pct = (rng / price * 100) if price > 0 else 10.0
 
+    # Flash pump: tighter SL — reverses in minutes, must exit fast
+    # US/USDT lesson: 43x spike FLASH PUMP reversed -13% while regular SL was -6%
+    if is_flash:
+        sl_pct = 0.04   # 4% hard SL for flash pumps regardless of volatility
     # SL based on coin's daily range — wider for volatile coins
-    if daily_vol_pct > 30:
+    elif daily_vol_pct > 30:
         sl_pct = 0.10
     elif daily_vol_pct > 15:
         sl_pct = 0.08
@@ -865,7 +869,7 @@ def _calc_tp_sl(price, high24, low24, spike, score, exchange, is_moonshot=False,
         sl_pct = 0.05
 
     # MEXC micro-caps pump-dump faster — slightly wider SL
-    if exchange == "MEXC":
+    if exchange == "MEXC" and not is_flash:
         sl_pct = min(sl_pct + 0.02, 0.12)
 
     sl = price * (1 - sl_pct)
@@ -946,7 +950,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
     # TP/SL lines
     tp1, tp2, tp3, sl, sl_pct, tp_pcts = _calc_tp_sl(
         price, high24, low24, spike, score, exchange,
-        is_moonshot=moonshot, vol_explosion=vol_explosion
+        is_moonshot=moonshot, vol_explosion=vol_explosion, is_flash=is_flash
     )
     _tp_sl_block = (
         f"\n"
