@@ -206,6 +206,7 @@ _funding_cache       : Dict[str, dict] = {}   # {sym: {"rate": float, "label": s
 FUNDING_TTL          = 300   # refresh funding rate every 5 min
 _signal_dedup        : Dict[str, float] = {}  # {sym: ts} — 60s dedup window (FAST_SCAN_S retrigger guard)
 _alerted_price       : Dict[str, float] = {}  # {sym: price} — frozen data guard (MFT type)
+_ms_dedup            : Dict[str, float] = {}  # {sym_ms: ts} — prevents duplicate milestone sends (multiple instances guard)
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -1025,8 +1026,13 @@ def check_milestones(all_t):
         if pending:
             for ms in pending:
                 info["hit"].add(ms)
-            _fire_ms(sym, pending[-1], gain, t["price"], info["entry"],
-                     int(elapsed), info["exchange"])
+            save_state()
+            top_ms = pending[-1]
+            _ms_key = f"{sym}_{top_ms}"
+            if now - _ms_dedup.get(_ms_key, 0) > 1800:   # 30 min dedup guard
+                _ms_dedup[_ms_key] = now
+                _fire_ms(sym, top_ms, gain, t["price"], info["entry"],
+                         int(elapsed), info["exchange"])
 
         # ── Peak Reversal Alert ───────────────────────────────────────────
         peak          = info.get("max", 0.0)
