@@ -1787,11 +1787,16 @@ def _check(sym, ticker, interval):
     # ── Volume-adjusted ratio: ILV pattern — big spike + lower ratio at breakout start ──
     # High spike (≥5x) = institutional volume → accept lower ratio (early accumulation)
     # Low spike (<2x)  = weak momentum     → require stronger ratio confirmation
+    # DOGS fix: Binance Mid/Large — 1.5x spike = millions in absolute $ (not "weak")
+    #   DOGS $55M/day: 1.6x spike = $880K extra volume in 1h → real institutional buying
+    #   Only tighten ratio if spike is truly negligible (< 1.5x) for large liquid coins
     if not funding_bullish:
         if spike >= 5.0:
             ratio_min = max(1.5, ratio_min * 0.55)   # High momentum: allow earlier entry (floor 1.5x)
         elif spike < 2.0:
-            ratio_min = max(ratio_min, 3.5)           # Weak spike: ratio must compensate
+            _tighten_thr = 1.5 if (exchange == "Binance" and tier["name"] in ("Mid", "Large")) else 2.0
+            if spike < _tighten_thr:
+                ratio_min = max(ratio_min, 3.5)       # Truly weak spike: ratio must compensate
 
     # ── Pre-check real ratio for Super-Ratio Bypass ────────────────────
     _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
@@ -2387,14 +2392,31 @@ def mid_scan(all_t):
     seen too late by slow_scan (already at 24h peak when 1h kline fires).
     Runs every 90s on top 60 by 24h change using 5m klines.
     """
-    # Top movers by 24h change — these are building momentum
+    # Top 80 movers by 24h change — these are building momentum
     # vol >= 150K: include smaller MEXC coins (TREE/KAT/DU type with tiny volumes)
     # change <= 70%: match slow_scan MEXC limit (DENT at 50% was previously excluded by 55% cap)
-    candidates = sorted(
+    by_chg = sorted(
         [(s, t) for s, t in all_t.items()
          if t["vol"] >= 150_000 and 2.0 <= t["change"] <= 70.0],
         key=lambda x: -x[1]["change"]
     )[:80]
+
+    # DOGS fix: top 30 Binance Mid/Large by volume (vol >= $10M, change >= 1%)
+    # A large-cap coin at +5% change falls outside the top-80 by change but its
+    # $55M daily volume already signals real interest — scan it regardless of rank
+    by_vol_bn = sorted(
+        [(s, t) for s, t in all_t.items()
+         if t["exchange"] == "Binance" and t["vol"] >= 10_000_000 and 1.0 <= t["change"] <= 70.0],
+        key=lambda x: -x[1]["vol"]
+    )[:30]
+
+    seen = {s for s, _ in by_chg}
+    candidates = list(by_chg)
+    for item in by_vol_bn:
+        if item[0] not in seen:
+            seen.add(item[0])
+            candidates.append(item)
+
     for sym, ticker in candidates:
         _kl = "5m"   # 5m klines: spike shows in 5-10 min, not 60 min
         _check(sym, ticker, _kl)
