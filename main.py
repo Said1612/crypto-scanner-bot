@@ -3178,8 +3178,8 @@ SECTOR_ICONS: Dict[str, str] = {
 def scan_sector_liquidity(all_t):
     """
     Standalone sector rotation scanner.
-    Completely independent — never calls _check(), never modifies thresholds.
-    Detects when liquidity flows into a sector and sends a Telegram alert.
+    Detects sector rotation: when a sector turns hot, immediately runs _check()
+    on all coins in that sector to catch early-stage movers.
     """
     now = time.time()
 
@@ -3242,24 +3242,26 @@ def scan_sector_liquidity(all_t):
 
         if (is_new_hot or is_surge) and now - last_alert >= SECTOR_ALERT_COOLDOWN:
             _sector_alerted[sector] = now
-            icon    = SECTOR_ICONS.get(sector, "🔮")
-            leaders = " · ".join(
+            icon      = SECTOR_ICONS.get(sector, "🔮")
+            surge_tag = "📈 تسارع" if is_surge else "🆕 سيولة جديدة"
+            leaders   = " · ".join(
                 f"{c['base']} *+{c['change']:.1f}%*" for c in data["top"]
             )
-            msg = (
-                f"{icon} *{sector}* — سيولة نشطة\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"📊 {data['movers']}/{data['total']} عملة ترتفع "
-                f"({int(data['breadth']*100)}%)\n"
-                f"📈 متوسط: *+{data['avg_change']:.1f}%*\n"
+            send(
+                f"{icon} *{sector}* — {surge_tag}\n"
+                f"📊 {data['movers']}/{data['total']} عملة نشطة · "
+                f"متوسط *+{data['avg_change']:.1f}%*\n"
                 f"💰 حجم القطاع: *{_fv(data['total_vol'])}$*\n"
-                f"🚀 القادة: {leaders}\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"⚡ راقب عملات هذا القطاع"
+                f"🔍 جاري فحص القطاع بحثاً عن إشارات..."
             )
-            send(msg)
-            log.info("SECTOR ALERT %s heat=%.1f (prev=%.1f) breadth=%.0f%% vol=%s",
-                     sector, heat, prev, data["breadth"] * 100, _fv(data["total_vol"]))
+            log.info("SECTOR SCAN triggered: %s heat=%.1f (prev=%.1f) — scanning coins",
+                     sector, heat, prev)
+            # Scan every coin in this sector through the standard signal engine
+            for _sym, _t in all_t.items():
+                _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
+                if SECTOR_REGISTRY.get(_base) == sector and _t["vol"] >= 100_000:
+                    _check(_sym, _t, "5m")
+                    time.sleep(0.08)
 
     # Update state
     for sector, data in heat_scores.items():
