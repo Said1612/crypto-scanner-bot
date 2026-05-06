@@ -3243,19 +3243,9 @@ def scan_sector_liquidity(all_t):
         if (is_new_hot or is_surge) and now - last_alert >= SECTOR_ALERT_COOLDOWN:
             _sector_alerted[sector] = now
             icon      = SECTOR_ICONS.get(sector, "🔮")
-            surge_tag = "📈 تسارع" if is_surge else "🆕 سيولة جديدة"
-            leaders   = " · ".join(
-                f"{c['base']} *+{c['change']:.1f}%*" for c in data["top"]
-            )
-            send(
-                f"{icon} *{sector}* — {surge_tag}\n"
-                f"📊 {data['movers']}/{data['total']} عملة نشطة · "
-                f"متوسط *+{data['avg_change']:.1f}%*\n"
-                f"💰 حجم القطاع: *{_fv(data['total_vol'])}$*\n"
-                f"🔍 جاري فحص القطاع بحثاً عن إشارات..."
-            )
-            log.info("SECTOR SCAN triggered: %s heat=%.1f (prev=%.1f) — scanning coins",
-                     sector, heat, prev)
+            surge_tag = "تسارع" if is_surge else "سيولة جديدة"
+            log.info("SECTOR SCAN triggered: %s %s heat=%.1f (prev=%.1f) — scanning coins",
+                     icon, sector, heat, prev)
             # Scan every coin in this sector through the standard signal engine
             for _sym, _t in all_t.items():
                 _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
