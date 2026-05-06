@@ -1693,6 +1693,11 @@ def _check(sym, ticker, interval):
     if vol_24h < tier["vol_min"]:
         _rej("low_vol"); return
 
+    # MEXC: require minimum $500K volume — micro-cap MEXC coins are unreliable
+    # (low liquidity → easy pump/dump, poor order book depth)
+    if exchange == "MEXC" and vol_24h < 500_000:
+        _rej("mexc_low_vol"); return
+
     # Market bias gate — Binance: allow Mid+Large in bear (FF/ILV/LPT proof)
     if not should_signal(tier["name"], market_bias, exchange):
         _rej("bias_gate"); return
@@ -2153,6 +2158,9 @@ def _check(sym, ticker, interval):
         _score_floor = 7.0
     else:                         # Neutral / Bull: block weak/noise signals
         _score_floor = 7.0
+    # MEXC requires higher conviction — liquidity shallower than Binance
+    if exchange == "MEXC":
+        _score_floor = max(_score_floor, 8.0)
     if score < _score_floor:
         _rej("low_score"); return
 
