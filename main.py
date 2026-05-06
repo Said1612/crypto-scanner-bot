@@ -210,7 +210,8 @@ _signal_dedup        : Dict[str, float] = {}  # {sym: ts} — 60s dedup window (
 _alerted_price       : Dict[str, float] = {}  # {sym: price} — frozen data guard (MFT type)
 _ms_dedup            : Dict[str, float] = {}  # {sym_ms: ts} — prevents duplicate milestone sends (multiple instances guard)
 _sector_heat_prev    : Dict[str, float] = {}  # previous heat per sector
-_sector_alerted      : Dict[str, float] = {}  # {sector: last_alert_ts}
+_sector_alerted      : Dict[str, float] = {}  # {sector: last_hot_scan_ts}
+_sector_warm_alerted : Dict[str, float] = {}  # {sector: last_warm_scan_ts}
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -3051,8 +3052,10 @@ def scan_quiet_accum(all_t):
 # ══════════════════════════════════════════════════════
 
 SECTOR_SCAN_S         = 300   # every 5 min
-SECTOR_HEAT_MIN       = 4.0   # heat threshold to trigger alert
-SECTOR_ALERT_COOLDOWN = 3600  # 1h between alerts for same sector
+SECTOR_HEAT_WARM      = 2.5   # "warming up" — scan quiet coins (not yet moved)
+SECTOR_HEAT_MIN       = 4.0   # "hot" — scan all coins
+SECTOR_ALERT_COOLDOWN = 3600  # 1h between hot-sector scans
+SECTOR_WARM_COOLDOWN  = 1800  # 30min between warm-sector scans
 
 # Comprehensive sector registry — coin base → sector name
 # Priority: ecosystem-specific > general (DOGS→TON Eco not Meme)
@@ -3257,23 +3260,40 @@ def scan_sector_liquidity(all_t):
         )
         log.info("SECTOR: %s", top_str)
 
-    # Alert on newly hot or surging sectors
+    # Two-stage scan: warm (early entry) + hot (full sector)
     for sector, data in ranked:
-        heat = data["heat"]
-        prev = _sector_heat_prev.get(sector, 0.0)
-        last_alert = _sector_alerted.get(sector, 0.0)
+        heat       = data["heat"]
+        prev       = _sector_heat_prev.get(sector, 0.0)
+        last_hot   = _sector_alerted.get(sector, 0.0)
+        last_warm  = _sector_warm_alerted.get(sector, 0.0)
+        icon       = SECTOR_ICONS.get(sector, "🔮")
 
+        # ── Stage 1: WARM (heat 2.5-4.0) — scan quiet coins not yet moved ──
+        # The sector is starting to heat up — leaders already moved 5%+
+        # but laggard coins (change < 3%) are still at entry price → early entry
+        is_warming = (SECTOR_HEAT_WARM <= heat < SECTOR_HEAT_MIN
+                      and prev < SECTOR_HEAT_WARM)
+        if is_warming and now - last_warm >= SECTOR_WARM_COOLDOWN:
+            _sector_warm_alerted[sector] = now
+            log.info("SECTOR WARM %s %s heat=%.1f — scanning quiet coins",
+                     icon, sector, heat)
+            for _sym, _t in all_t.items():
+                _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
+                # Only scan coins that haven't moved yet — true early entry
+                if (SECTOR_REGISTRY.get(_base) == sector
+                        and _t["vol"] >= 100_000
+                        and _t["change"] < 3.0):
+                    _check(_sym, _t, "5m")
+                    time.sleep(0.08)
+
+        # ── Stage 2: HOT (heat >= 4.0) — full sector scan ──
         is_new_hot = prev < SECTOR_HEAT_MIN and heat >= SECTOR_HEAT_MIN
         is_surge   = (prev >= SECTOR_HEAT_MIN and heat >= SECTOR_HEAT_MIN
                       and heat >= prev * 1.5 and heat >= SECTOR_HEAT_MIN * 1.5)
-
-        if (is_new_hot or is_surge) and now - last_alert >= SECTOR_ALERT_COOLDOWN:
+        if (is_new_hot or is_surge) and now - last_hot >= SECTOR_ALERT_COOLDOWN:
             _sector_alerted[sector] = now
-            icon      = SECTOR_ICONS.get(sector, "🔮")
-            surge_tag = "تسارع" if is_surge else "سيولة جديدة"
-            log.info("SECTOR SCAN triggered: %s %s heat=%.1f (prev=%.1f) — scanning coins",
+            log.info("SECTOR HOT %s %s heat=%.1f (prev=%.1f) — scanning all coins",
                      icon, sector, heat, prev)
-            # Scan every coin in this sector through the standard signal engine
             for _sym, _t in all_t.items():
                 _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
                 if SECTOR_REGISTRY.get(_base) == sector and _t["vol"] >= 100_000:
