@@ -2161,7 +2161,12 @@ def _check(sym, ticker, interval):
     # MEXC requires higher conviction — liquidity shallower than Binance
     if exchange == "MEXC":
         _score_floor = max(_score_floor, 8.0)
-    if score < _score_floor:
+    # Large-cap exception: Binance coin with massive real flow bypasses strict floor
+    # MSTR pattern: score=6.2 but net=$250K → huge institutional buying, real signal
+    # GLM/S pattern: score=6.3/6.0 + net=$19K/$11K → noise, stays blocked
+    _big_flow_bypass = (exchange == "Binance" and net > 100_000
+                        and score >= 6.0 and ob_spot >= 0.62)
+    if score < _score_floor and not _big_flow_bypass:
         _rej("low_score"); return
 
     # In bear market: allow volume explosions only if buyers clearly dominate (OB>=55%)
@@ -2684,7 +2689,9 @@ def scan_supertrend(all_t):
         # Score check — aligned with main scanner floor (7.0)
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, vol_ratio)
-        if score < 7.0:
+        _st_big_flow = (exchange == "Binance" and net > 100_000
+                        and score >= 6.0 and ob_spot >= 0.62)
+        if score < 7.0 and not _st_big_flow:
             _rj("st_low_score"); continue
 
         # Dedup: don't re-signal if already tracking or within 2h
