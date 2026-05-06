@@ -2681,11 +2681,10 @@ def scan_supertrend(all_t):
         if ob_spot > 0.79:
             _rj("st_high_ob"); continue   # suspicious distribution pattern
 
-        # Score check — raised from 3.5 → 5.0
-        # Trend signals with score < 5 are weak (STABLE=5.1 barely passed at 3.5 and didn't move)
+        # Score check — aligned with main scanner floor (7.0)
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, vol_ratio)
-        if score < 5.5:
+        if score < 7.0:
             _rj("st_low_score"); continue
 
         # Dedup: don't re-signal if already tracking or within 2h
@@ -2952,7 +2951,8 @@ def scan_quiet_accum(all_t):
 
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, spike)
-        if score < 4.5:
+        _accum_floor = 8.0 if exchange == "MEXC" else 7.0
+        if score < _accum_floor:
             continue
 
         _, badge = _register_confirm(sym, "accum")
