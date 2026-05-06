@@ -60,7 +60,7 @@ MAX_PUMP_24H     = 60.0  # skip already-pumped coins
 LATE_ENTRY_PCT   = 0.92  # skip if price in top 8% of 24h range
 REPORT_HOUR      = int(os.getenv("REPORT_HOUR", "23"))  # UTC hour — Morocco UTC+1: 23=midnight local
 
-MILESTONES  = [2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
+MILESTONES  = [5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
                125, 150, 175, 200, 250, 300, 400, 500]
 TRACK_HOURS      = 24
 SIGNAL_TIMEOUT_H = 8      # expire signal if no +5% within 8h (weak/slow signals)
@@ -1473,7 +1473,7 @@ def _send_photo(image_bytes, caption=""):
 def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
     base    = sym[:-4]
     ex_icon = "🟡" if exchange == "Binance" else "🟠"
-    if ms == 2:
+    if ms == 5:
         icon  = "✅"
         title = f"*{base}USDT*  WIN confirmed  +{ms}% reached"
     elif ms >= 50: icon, title = "🚀", f"*{base}USDT*  +{ms}% milestone reached"
