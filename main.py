@@ -2148,11 +2148,11 @@ def _check(sym, ticker, interval):
 
     # Score floor adapts to market danger — tighter in bear to block weak signals
     if market_bias <= -60:        # Strong Bear: only high-conviction signals
-        _score_floor = 6.0
+        _score_floor = 7.5
     elif market_bias <= -25:      # Bear: raise bar significantly
-        _score_floor = 5.5
-    else:                         # Neutral / Bull: raised from 3.5/4.0 — too many weak signals
-        _score_floor = 5.0
+        _score_floor = 7.0
+    else:                         # Neutral / Bull: block weak/noise signals
+        _score_floor = 7.0
     if score < _score_floor:
         _rej("low_score"); return
 
