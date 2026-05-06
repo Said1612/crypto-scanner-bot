@@ -4369,11 +4369,11 @@
     "move_pct": 1.89,
     "funding": "neutral",
     "outcome": "success",
-    "max_gain_pct": 12.2,
-    "price_exit": 185.13,
+    "max_gain_pct": 16.73,
+    "price_exit": 192.6,
     "duration_min": null,
-    "close_reason": "win12",
-    "note": "Supertrend signal Apr20 at $165. Reached +12.2% = $185.13. Score 6.2 (below new 7.0 floor — filtered today)."
+    "close_reason": "win16",
+    "note": "Supertrend signal Apr20 at $165. High $192.60 = +16.73%."
   },
   {
     "id": "BONKUSDT_6.11e-06_2026-04-20 23:56:00",
