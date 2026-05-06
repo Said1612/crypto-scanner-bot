@@ -2151,23 +2151,28 @@ def _check(sym, ticker, interval):
         log.debug("BEAR_BIDS_PENALTY %s bias=%d ob=%.0f%% -%.1f → score=%.1f",
                   sym, market_bias, ob_spot * 100, _bear_pen, score)
 
-    # Score floor adapts to market danger — tighter in bear to block weak signals
-    if market_bias <= -60:        # Strong Bear: only high-conviction signals
-        _score_floor = 7.5
-    elif market_bias <= -25:      # Bear: raise bar significantly
-        _score_floor = 7.0
-    else:                         # Neutral / Bull: block weak/noise signals
-        _score_floor = 7.0
-    # MEXC requires higher conviction — liquidity shallower than Binance
+    # ── Quality gate — dual-path instead of pure score floor ─────────────
+    # Problem: pos24 penalty in score unfairly hurts coins already in motion
+    # (IO at 73% pos24 scored 4.8 but went +88% — strong OB=78% + ratio=2.8x)
+    #
+    # MEXC: strict score required (shallow liquidity, unreliable OB)
     if exchange == "MEXC":
-        _score_floor = max(_score_floor, 8.0)
-    # Large-cap exception: Binance coin with massive real flow bypasses strict floor
-    # MSTR pattern: score=6.2 but net=$250K → huge institutional buying, real signal
-    # GLM/S pattern: score=6.3/6.0 + net=$19K/$11K → noise, stays blocked
-    _big_flow_bypass = (exchange == "Binance" and net > 100_000
-                        and score >= 6.0 and ob_spot >= 0.62)
-    if score < _score_floor and not _big_flow_bypass:
-        _rej("low_score"); return
+        _mexc_floor = 8.0 if market_bias > -25 else 8.5
+        if score < _mexc_floor:
+            _rej("low_score"); return
+    else:
+        # Binance: three paths to pass — any one is enough
+        _good_score    = score >= 7.0
+        _strong_signal = ob_spot >= 0.70 and ratio >= 2.5 and net >= net_min
+        _huge_flow     = net > 100_000 and ob_spot >= 0.62
+        # Bear market: tighten each path
+        if market_bias <= -25:
+            _good_score    = score >= 7.5
+            _strong_signal = ob_spot >= 0.72 and ratio >= 3.0 and net >= net_min * 1.5
+            _huge_flow     = net > 150_000 and ob_spot >= 0.65
+        if not (_good_score or _strong_signal or _huge_flow):
+            if not is_moonshot and not volume_explosion:
+                _rej("quality_fail"); return
 
     # In bear market: allow volume explosions only if buyers clearly dominate (OB>=55%)
     # GUN/ORDI/HIGH type: real buying despite BTC decline = valid signal
@@ -2689,10 +2694,13 @@ def scan_supertrend(all_t):
         # Score check — aligned with main scanner floor (7.0)
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, vol_ratio)
-        _st_big_flow = (exchange == "Binance" and net > 100_000
-                        and score >= 6.0 and ob_spot >= 0.62)
-        if score < 7.0 and not _st_big_flow:
-            _rj("st_low_score"); continue
+        if exchange == "MEXC":
+            if score < 8.0: _rj("st_low_score"); continue
+        else:
+            _st_ok = (score >= 7.0
+                      or (ob_spot >= 0.70 and vol_ratio >= 2.5 and net >= _net_floor)
+                      or (net > 100_000 and ob_spot >= 0.62))
+            if not _st_ok: _rj("st_low_score"); continue
 
         # Dedup: don't re-signal if already tracking or within 2h
         if sym in tracking:
@@ -2958,9 +2966,13 @@ def scan_quiet_accum(all_t):
 
         tier  = get_tier(vol_24h)
         score = _calc_score(pos24, net, _net_floor, ob_spot, spike)
-        _accum_floor = 8.0 if exchange == "MEXC" else 7.0
-        if score < _accum_floor:
-            continue
+        if exchange == "MEXC":
+            if score < 8.0: continue
+        else:
+            _ac_ok = (score >= 7.0
+                      or (ob_spot >= 0.70 and ratio >= 2.5 and net >= _net_floor)
+                      or (net > 100_000 and ob_spot >= 0.62))
+            if not _ac_ok: continue
 
         _, badge = _register_confirm(sym, "accum")
         ob_lbl   = "🟢 Buyers" if ob_spot > 0.58 else "⚪ Balanced"
