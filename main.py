@@ -1128,7 +1128,7 @@ def send_daily_report(reset=True):
 
     total     = len(all_entries)
     wins      = [e for e in all_entries if e["success"]]
-    losses    = [e for e in all_entries if not e["success"]]
+    losses    = [e for e in all_entries if not e["success"] and not e.get("active")]
     active_c  = [e for e in all_entries if e.get("active")]
     avg_pk    = sum(e["max"] for e in all_entries) / total if total else 0.0
     win_pct   = sum(e["max"] for e in wins)
@@ -1141,7 +1141,7 @@ def send_daily_report(reset=True):
         "🎯 *MAFIO SNIPER*",
         f"📊 التقرير اليومي — {date_str}",
         "━━━━━━━━━━━━━━━━━━━━━━━━━",
-        f"🔔 {total} إشارة  |  ✅ {len(wins)} نجاح  |  ❌ {len(losses)} فشل",
+        f"🔔 {total} إشارة  |  ✅ {len(wins)} نجاح  |  ⏳ {len(active_c)} نشطة  |  ❌ {len(losses)} فشل",
         f"📈 avg: `{avg_pk:+.2f}%`  |  total wins: `+{win_pct:.2f}%`",
         "━━━━━━━━━━━━━━━━━━━━━━━━━",
     ])
