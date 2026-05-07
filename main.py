@@ -3422,52 +3422,27 @@ def scan_trend_follow(all_t):
         except Exception as e:
             log.debug("trend_follow_score %s: %s", sym, e)
 
-    # Take top 3 by quality score to avoid signal flood
+    # Take top 3 by quality score — pass each through standard _check() pipeline
     scored.sort(key=lambda x: -x[-1])
     top3 = scored[:3]
 
     fired = 0
     for sym, t, closes, vols_usd, ema10, gain_7d, vol_3d_usd, vol_7d_usd, pos24, _ in top3:
         try:
-            price = closes[-1]
+            # Mark as checked so we don't re-query klines for 12h regardless of _check() result
             _trend_dedup[sym] = now
-            alerted[sym]      = now
-            base = sym[:-4]
-            tp1 = price * 1.10
-            tp2 = price * 1.25
-            tp3 = price * 1.50
-            sl  = price * 0.92
-
-            msg = (
-                f"📈 *TREND FOLLOW*\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"💀 MAFIO SNIPER 📡\n\n"
-                f"🆕 *#{base}* 📈 · Trend Signal\n"
-                f"💰 Price: `${_fp(price)}`\n"
-                f"📅 7d Gain: `+{gain_7d:.1f}%`\n"
-                f"📊 EMA10d: `${_fp(ema10)}` ✅ Above trend\n"
-                f"📍 Position: %{int(pos24)} from Bottom\n\n"
-                f"💹 Vol 3d: `${_fv(vol_3d_usd)}` vs 7d: `${_fv(vol_7d_usd)}`\n"
-                f"💰 24h Vol: `${_fv(t['vol'])}`\n\n"
-                f"🎯 TP1: `${_fp(tp1)}` (+10%)\n"
-                f"🎯 TP2: `${_fp(tp2)}` (+25%)\n"
-                f"🎯 TP3: `${_fp(tp3)}` (+50%)\n"
-                f"🛑 SL:  `${_fp(sl)}` (-8%)\n"
-                f"🟡 Exchange: Binance\n"
-                f"🕐 {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M')} UTC\n"
-                f"━━━━━━━━━━━━━━━━━━━━"
-            )
-            send(msg)
-            fired += 1
-            log.info("TREND_FOLLOW %s gain7d=+%.1f%% ema10=%s vol3d=%s",
+            log.info("TREND_FOLLOW candidate %s gain7d=+%.1f%% ema10=%s vol3d_usd=%s → sending to _check",
                      sym, gain_7d, _fp(ema10), _fv(vol_3d_usd))
+            # Route through standard pipeline — same format + full quality gate
+            _check(sym, t, "4h")
+            fired += 1
             time.sleep(0.5)
 
         except Exception as e:
             log.debug("trend_follow_send %s: %s", sym, e)
 
     if fired:
-        log.info("scan_trend_follow: fired=%d/%d candidates", fired, len(scored))
+        log.info("scan_trend_follow: checked=%d/%d candidates", fired, len(scored))
 
 
 # ══════════════════════════════════════════════════════
