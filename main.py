@@ -774,14 +774,13 @@ def _ai_assess(sym, exchange, tier, scanner, score,
         model   = r.get("model", exchange)
         warn_str = f"\n   ⚠️ _{warns[0]}_" if warns else ""
         text = f"\n🤖 *AI [{model}]:* {emoji} `{prob}%` · {verdict}{warn_str}\n{'━'*20}"
-        # Block condition 1: extreme avoid regardless of OB (LA pattern: 2.3% → stoploss in 7m)
-        # ARIA was 16.4% and went +9.45% — keep 15% threshold to allow real breakouts
-        extreme_avoid = prob < 15
-        # Block condition 2: low AI + sellers dominate OB (CCD/dump pattern)
-        dump_pattern  = (prob < 40 and ob_spot < 0.45)
+        # Block condition 1: AI below 35% is a clear avoid regardless of OB
+        extreme_avoid = prob < 35
+        # Block condition 2: moderate AI + sellers dominate OB (dump pattern)
+        dump_pattern  = (prob < 50 and ob_spot < 0.45)
         blocked = extreme_avoid or dump_pattern
         if blocked:
-            reason = "AI<15%% extreme avoid" if extreme_avoid else "AI<40%% + sellers dominate"
+            reason = "AI<35%% avoid" if extreme_avoid else "AI<50%% + sellers dominate"
             log.info("AI_BLOCK %s prob=%.1f%% ob=%.0f%% (%s)",
                      sym, prob, ob_spot * 100, reason)
         return text, blocked
@@ -2173,18 +2172,21 @@ def _check(sym, ticker, interval, sector_boost=False):
         if score < _mexc_floor:
             _rej("low_score"); return
     else:
+        # Absolute floor — no path bypasses a score this weak
+        if score < 5.5 and not is_moonshot and not volume_explosion:
+            _rej("quality_fail"); return
         # Binance: three paths to pass — any one is enough
         _good_score    = score >= 7.0
-        _strong_signal = ob_spot >= 0.70 and ratio >= 2.5 and net >= net_min
-        _huge_flow     = net > 100_000 and ob_spot >= 0.62
+        _strong_signal = ob_spot >= 0.72 and ratio >= 2.5 and net >= net_min
+        _huge_flow     = net > 100_000 and ob_spot >= 0.65
         # Sector boost: hot sector = 4th path — positive flow + decent OB enough
         _sector_path   = (sector_boost and net > 0
                           and ob_spot >= 0.55 and ratio >= 1.5)
         # Bear market: tighten each path (sector path stays — sector is strongest signal)
         if market_bias <= -25:
             _good_score    = score >= 7.5
-            _strong_signal = ob_spot >= 0.72 and ratio >= 3.0 and net >= net_min * 1.5
-            _huge_flow     = net > 150_000 and ob_spot >= 0.65
+            _strong_signal = ob_spot >= 0.74 and ratio >= 3.0 and net >= net_min * 1.5
+            _huge_flow     = net > 150_000 and ob_spot >= 0.67
             _sector_path   = (sector_boost and net > 0
                               and ob_spot >= 0.62 and ratio >= 2.0)
         if not (_good_score or _strong_signal or _huge_flow or _sector_path):
@@ -2714,9 +2716,11 @@ def scan_supertrend(all_t):
         if exchange == "MEXC":
             if score < 8.0: _rj("st_low_score"); continue
         else:
+            # Absolute floor — no path bypasses a score this weak
+            if score < 5.5: _rj("st_low_score"); continue
             _st_ok = (score >= 7.0
-                      or (ob_spot >= 0.70 and vol_ratio >= 2.5 and net >= _net_floor)
-                      or (net > 100_000 and ob_spot >= 0.62))
+                      or (ob_spot >= 0.72 and vol_ratio >= 2.5 and net >= _net_floor)
+                      or (net > 100_000 and ob_spot >= 0.65))
             if not _st_ok: _rj("st_low_score"); continue
 
         # Dedup: don't re-signal if already tracking or within 2h
