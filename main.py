@@ -3216,14 +3216,10 @@ SECTOR_REGISTRY: Dict[str, str] = {
     "ACM":"Sports","JUV":"Sports","CITY":"Sports","OG":"Sports",
     "AFC":"Sports","ALPINE":"Sports","PORTO":"Sports","LAZ":"Sports",
 
-    # 🟠 Binance Alpha (pre-listing / Alpha marketplace tokens)
-    "EVAA":"BNB Alpha","B3":"BNB Alpha","SIREN":"BNB Alpha","LAB":"BNB Alpha",
-    "FLOCK":"BNB Alpha","FHE":"BNB Alpha","BLUM":"BNB Alpha","BLESS":"BNB Alpha",
-    "PENGUIN":"BNB Alpha","ELON":"BNB Alpha","RAVE":"BNB Alpha","KOMA":"BNB Alpha",
-    "CATI":"BNB Alpha","HMSTR":"BNB Alpha","MAJOR":"BNB Alpha","ROCKY":"BNB Alpha",
-    "BANANA_A":"BNB Alpha","PNUT":"BNB Alpha","ACT":"BNB Alpha","MOODENG":"BNB Alpha",
-    "GOAT":"BNB Alpha","CHILLGUY":"BNB Alpha","TURBO":"BNB Alpha","NEIRO":"BNB Alpha",
-    "LUCE":"BNB Alpha","DEVIN":"BNB Alpha","ANON":"BNB Alpha","GRIFT":"BNB Alpha",
+    # 🟠 Binance Alpha — dynamically populated at runtime from futures_only coins
+    # Static seeds only as fallback (runtime registration covers all Alpha coins)
+    "EVAA":"BNB Alpha","RAVE":"BNB Alpha","B3":"BNB Alpha","SIREN":"BNB Alpha",
+    "LAB":"BNB Alpha","FLOCK":"BNB Alpha","FHE":"BNB Alpha","BLUM":"BNB Alpha",
 }
 
 SECTOR_ICONS: Dict[str, str] = {
@@ -3535,6 +3531,10 @@ def main():
                 _bn_fut = fetch_binance_futures_only(set(_bn.keys()))
                 for _sym, _td in _bn_fut.items():
                     all_t[_sym] = _td   # safe: spot_syms excluded upstream
+                    # Register dynamically as BNB Alpha sector for sector scanner
+                    _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
+                    if _base not in SECTOR_REGISTRY:
+                        SECTOR_REGISTRY[_base] = "BNB Alpha"
                 log.info("Tickers: MEXC=%d Binance=%d Fut-only=%d Total=%d Tracking=%d",
                          len(_mx), len(_bn), len(_bn_fut), len(all_t), len(tracking))
             else:
