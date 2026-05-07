@@ -3233,6 +3233,8 @@ SECTOR_REGISTRY: Dict[str, str] = {
     "PENGUIN":"BNB Alpha","BLESS":"BNB Alpha","ELON":"BNB Alpha","KOMA":"BNB Alpha",
     "MAJOR":"BNB Alpha","PNUT":"BNB Alpha","ACT":"BNB Alpha","MOODENG":"BNB Alpha",
     "GOAT":"BNB Alpha","CHILLGUY":"BNB Alpha","NEIRO":"BNB Alpha","LUCE":"BNB Alpha",
+    "FOREST":"BNB Alpha","SUP":"BNB Alpha","OWL":"BNB Alpha","GM":"BNB Alpha",
+    "ESIM":"BNB Alpha","CLO":"BNB Alpha","TST":"BNB Alpha","ROCKY":"BNB Alpha",
 }
 
 SECTOR_ICONS: Dict[str, str] = {
@@ -3309,8 +3311,6 @@ def scan_sector_liquidity(all_t):
         icon       = SECTOR_ICONS.get(sector, "🔮")
 
         # ── Stage 1: WARM (heat 2.5-4.0) — scan quiet coins not yet moved ──
-        # The sector is starting to heat up — leaders already moved 5%+
-        # but laggard coins (change < 3%) are still at entry price → early entry
         is_warming = (SECTOR_HEAT_WARM <= heat < SECTOR_HEAT_MIN
                       and prev < SECTOR_HEAT_WARM)
         if is_warming and now - last_warm >= SECTOR_WARM_COOLDOWN:
@@ -3319,10 +3319,10 @@ def scan_sector_liquidity(all_t):
                      icon, sector, heat)
             for _sym, _t in all_t.items():
                 _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
-                # Only scan coins that haven't moved yet — true early entry
-                if (SECTOR_REGISTRY.get(_base) == sector
-                        and _t["vol"] >= 100_000
-                        and _t["change"] < 3.0):
+                # BNB Alpha: scan ALL futures_only coins — they're all Alpha by definition
+                in_sector = (_t.get("futures_only") if sector == "BNB Alpha"
+                             else SECTOR_REGISTRY.get(_base) == sector)
+                if (in_sector and _t["vol"] >= 100_000 and _t["change"] < 3.0):
                     _check(_sym, _t, "5m", sector_boost=True)
                     time.sleep(0.08)
 
@@ -3336,10 +3336,11 @@ def scan_sector_liquidity(all_t):
                      icon, sector, heat, prev)
             for _sym, _t in all_t.items():
                 _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
+                # BNB Alpha: scan ALL futures_only coins — no manual list needed
+                in_sector = (_t.get("futures_only") if sector == "BNB Alpha"
+                             else SECTOR_REGISTRY.get(_base) == sector)
                 # Hot sector: focus on laggards (change < 8%) — leaders already pumped
-                if (SECTOR_REGISTRY.get(_base) == sector
-                        and _t["vol"] >= 100_000
-                        and _t["change"] < 8.0):
+                if (in_sector and _t["vol"] >= 100_000 and _t["change"] < 8.0):
                     _check(_sym, _t, "5m", sector_boost=True)
                     time.sleep(0.08)
 
