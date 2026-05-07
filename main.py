@@ -3362,23 +3362,22 @@ def _ema(values: list, period: int) -> float:
 def scan_trend_follow(all_t):
     """
     Catches coins in sustained multi-day uptrends (ZEC-type slow grind).
-    Criteria: price > EMA10d + 7d gain > 15% + volume increasing.
-    Runs every 30 min. 12h cooldown per coin.
+    Criteria: price > EMA10d + 7d gain 15-50% + volume increasing in USD.
+    Runs every 30 min. 12h cooldown per coin. Max 3 signals per run.
     """
     now = time.time()
-    # Focus on Binance Mid/Large with decent 24h vol — slow grinders are liquid coins
     candidates = [
         (sym, t) for sym, t in all_t.items()
         if t["exchange"] == "Binance"
-        and t["vol"] >= 3_000_000          # Mid cap minimum
-        and t["change"] >= 1.5             # still moving today
-        and t["change"] <= 25.0            # not already spiking (handled by main scan)
-        and now - _trend_dedup.get(sym, 0) >= 43200   # 12h cooldown
+        and t["vol"] >= 3_000_000
+        and 1.5 <= t["change"] <= 20.0      # moving today but not already spiking
+        and now - _trend_dedup.get(sym, 0) >= 43200
         and now - alerted.get(sym, 0) >= COOLDOWN
         and sym not in tracking
     ]
 
-    fired = 0
+    # Pre-score candidates to pick the best 3 per run
+    scored = []
     for sym, t in candidates:
         try:
             klines = _fetch_daily_klines(sym, "Binance", days=14)
@@ -3386,55 +3385,70 @@ def scan_trend_follow(all_t):
                 continue
 
             closes  = [c for c, v in klines]
-            volumes = [v for c, v in klines]
             price   = closes[-1]
 
-            # EMA trend: price must be above EMA(10d)
-            ema10 = _ema(closes[:-1], 10)   # EMA of last 9 days (excluding today)
-            if price <= ema10 * 1.01:       # price must be at least 1% above EMA
+            # Volume in USD = coins × close price (klines return base asset vol)
+            vols_usd = [v * c for c, v in klines]
+
+            ema10   = _ema(closes[:-1], 10)
+
+            # EMA filter: price must be 3%+ above EMA (tighter than before)
+            if price <= ema10 * 1.03:
                 continue
 
-            # 7-day gain: must be up 15%+ in the last 7 days
+            # 7d gain: 15-50% (more = already extended, less = not trending)
             gain_7d = (price - closes[-8]) / closes[-8] * 100 if closes[-8] > 0 else 0
-            if gain_7d < 15.0:
+            if not (15.0 <= gain_7d <= 50.0):
                 continue
 
-            # Volume trend: last 3-day avg must be above 7-day avg (accelerating)
-            vol_3d  = sum(volumes[-4:-1]) / 3 if len(volumes) >= 4 else 0
-            vol_7d  = sum(volumes[-8:-1]) / 7 if len(volumes) >= 8 else 0
-            if vol_3d < vol_7d * 0.8:      # allow slight dip (80% threshold)
+            # Volume trend (USD): 3d avg must be >= 7d avg (not fading)
+            vol_3d_usd = sum(vols_usd[-4:-1]) / 3 if len(vols_usd) >= 4 else 0
+            vol_7d_usd = sum(vols_usd[-8:-1]) / 7 if len(vols_usd) >= 8 else 0
+            if vol_3d_usd < vol_7d_usd * 0.90:
                 continue
 
             # Position check: not at extreme of 24h range
-            pos24 = t.get("pos24_pct", t["change"])
-            if t["high24"] > 0 and t["low24"] > 0:
-                rng = t["high24"] - t["low24"]
-                pos24 = (price - t["low24"]) / rng * 100 if rng > 0 else 50
+            rng  = t["high24"] - t["low24"]
+            pos24 = (price - t["low24"]) / rng * 100 if rng > 0 else 50
+            if pos24 > 78:   # too extended intraday
+                continue
 
-            # Build and send trend signal
-            _trend_dedup[sym]  = now
-            alerted[sym]       = now
-            base               = sym[:-4]
-            tier               = get_tier(t["vol"])
+            # Quality score: higher 7d gain + volume growth = better
+            vol_growth = vol_3d_usd / max(vol_7d_usd, 1)
+            quality = gain_7d * vol_growth
+            scored.append((sym, t, closes, vols_usd, ema10, gain_7d,
+                           vol_3d_usd, vol_7d_usd, pos24, quality))
+
+        except Exception as e:
+            log.debug("trend_follow_score %s: %s", sym, e)
+
+    # Take top 3 by quality score to avoid signal flood
+    scored.sort(key=lambda x: -x[-1])
+    top3 = scored[:3]
+
+    fired = 0
+    for sym, t, closes, vols_usd, ema10, gain_7d, vol_3d_usd, vol_7d_usd, pos24, _ in top3:
+        try:
+            price = closes[-1]
+            _trend_dedup[sym] = now
+            alerted[sym]      = now
+            base = sym[:-4]
             tp1 = price * 1.10
             tp2 = price * 1.25
             tp3 = price * 1.50
-            sl  = price * 0.92   # wider SL for trend — grind can have pullbacks
+            sl  = price * 0.92
 
             msg = (
                 f"📈 *TREND FOLLOW*\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"💀 MAFIO SNIPER 📡\n"
-                f"\n"
+                f"💀 MAFIO SNIPER 📡\n\n"
                 f"🆕 *#{base}* 📈 · Trend Signal\n"
                 f"💰 Price: `${_fp(price)}`\n"
                 f"📅 7d Gain: `+{gain_7d:.1f}%`\n"
-                f"📊 EMA10d: `${ema10:.4f}` ✅ Above trend\n"
-                f"📍 Position: %{int(pos24)} from Bottom\n"
-                f"\n"
-                f"💹 Volume: 3d avg `{_fv(vol_3d)}$` vs 7d `{_fv(vol_7d)}$`\n"
-                f"💰 24h Vol: `{_fv(t['vol'])}$`\n"
-                f"\n"
+                f"📊 EMA10d: `${_fp(ema10)}` ✅ Above trend\n"
+                f"📍 Position: %{int(pos24)} from Bottom\n\n"
+                f"💹 Vol 3d: `${_fv(vol_3d_usd)}` vs 7d: `${_fv(vol_7d_usd)}`\n"
+                f"💰 24h Vol: `${_fv(t['vol'])}`\n\n"
                 f"🎯 TP1: `${_fp(tp1)}` (+10%)\n"
                 f"🎯 TP2: `${_fp(tp2)}` (+25%)\n"
                 f"🎯 TP3: `${_fp(tp3)}` (+50%)\n"
@@ -3445,15 +3459,15 @@ def scan_trend_follow(all_t):
             )
             send(msg)
             fired += 1
-            log.info("TREND_FOLLOW %s gain7d=+%.1f%% ema10=%.4f vol3d=%s",
-                     sym, gain_7d, ema10, _fv(vol_3d))
-            time.sleep(0.3)
+            log.info("TREND_FOLLOW %s gain7d=+%.1f%% ema10=%s vol3d=%s",
+                     sym, gain_7d, _fp(ema10), _fv(vol_3d_usd))
+            time.sleep(0.5)
 
         except Exception as e:
-            log.debug("trend_follow %s: %s", sym, e)
+            log.debug("trend_follow_send %s: %s", sym, e)
 
     if fired:
-        log.info("scan_trend_follow: fired=%d", fired)
+        log.info("scan_trend_follow: fired=%d/%d candidates", fired, len(scored))
 
 
 # ══════════════════════════════════════════════════════
