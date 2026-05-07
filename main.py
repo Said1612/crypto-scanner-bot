@@ -68,7 +68,7 @@ SIGNAL_SL_PCT    = -5.0   # stop-loss: exit tracking if -5% below entry
 SIGNAL_DB        = "signal_history.json"  # ML training data — append only, never reset
 
 STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB","USDX","EURC","USDT","AEUR","EURI","USD1","USDE","USDY","USDM",
-                  "XUSD","RLUSD","BFUSD","U",
+                  "XUSD","RLUSD","BFUSD","U","USDGO","USDF","USDZ","USDK","USDJ","GUSD","SUSD","MUSD","CUSD",
                   "EUR","GBP","AUD","JPY","CHF","CAD","TRY","BRL","RUB","KRW","CNY","HKD","SGD","AED","SAR","MXN","PLN","SEK","NOK","DKK",
                   "PAXG","XAUT","OURIEL"}
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
@@ -429,13 +429,17 @@ def _parse(data, exchange, base_url):
         try:
             price = float(t.get("lastPrice") or 0)
             if price <= 0: continue
+            chg = float(t.get("priceChangePercent") or 0)
+            # Skip any coin priced near $1 with near-zero change — it's a stablecoin
+            if 0.97 <= price <= 1.03 and abs(chg) < 0.5:
+                continue
             qv  = float(t.get("quoteVolume") or 0)
             bv  = float(t.get("volume")      or 0)
             vol = qv if qv > 1 else bv * price
             out[sym] = {
                 "price":    price,
                 "vol":      vol,
-                "change":   float(t.get("priceChangePercent") or 0),
+                "change":   chg,
                 "high24":   float(t.get("highPrice") or price),
                 "low24":    float(t.get("lowPrice")  or price),
                 "exchange": exchange,
@@ -3042,11 +3046,12 @@ def scan_quiet_accum(all_t):
         if ai_blocked:
             continue
         msg += ai_str
+        # Reserve dedup slot BEFORE sending to prevent race-condition duplicates
+        alerted[sym]        = now
+        _signal_dedup[sym]  = now
         kb = _trade_keyboard(sym, exchange)
         ok, sig_msg_id = send_ex(msg, reply_markup=kb)
         if ok:
-            alerted[sym]          = now
-            _signal_dedup[sym]    = now
             _alerted_price[sym]   = price
             tracking[sym] = {
                 "entry":      price,
