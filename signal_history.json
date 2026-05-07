@@ -4194,11 +4194,11 @@
     "move_pct": null,
     "funding": null,
     "outcome": "success",
-    "max_gain_pct": 63.0,
-    "price_exit": null,
+    "max_gain_pct": 149.14,
+    "price_exit": 600.0,
     "duration_min": null,
-    "close_reason": "historical",
-    "note": "ZEC +63.0% confirmed by user"
+    "close_reason": "win150",
+    "note": "Entry $240.83 → high $600+ = +149.14%. Privacy sector explosion."
   },
   {
     "id": "LYNUSDT_historical_reference",
