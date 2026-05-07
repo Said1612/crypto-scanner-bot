@@ -1599,7 +1599,7 @@ def _calc_ema(closes, period):
     return ema
 
 
-def _check(sym, ticker, interval):
+def _check(sym, ticker, interval, sector_boost=False):
     now      = time.time()
 
     # ── Dedup: prevent re-signal for coin already in tracking or within 2h ──
@@ -1662,6 +1662,14 @@ def _check(sym, ticker, interval):
     ctx = get_market_ctx(market_bias)
     spike_min *= ctx["spike_mult"]
     ratio_min *= ctx["ratio_mult"]
+
+    # ── Sector boost: hot sector = external confirmation → relax thresholds ──
+    # When sector heat validates the move, we don't need as strong a per-coin spike
+    # TON/AR/FIL pattern: sector already hot, coin hasn't spiked yet = early entry
+    if sector_boost and exchange == "Binance":
+        spike_min *= 0.65   # 35% easier spike — sector momentum is the signal
+        ratio_min *= 0.70   # 30% easier ratio — sector confirms buyer interest
+        net_min   *= 0.60   # 40% easier net flow — early = less flow yet
 
     # ── Exchange-specific sensitivity (fully isolated thresholds) ───────────
     if exchange == "Binance":
@@ -2169,12 +2177,17 @@ def _check(sym, ticker, interval):
         _good_score    = score >= 7.0
         _strong_signal = ob_spot >= 0.70 and ratio >= 2.5 and net >= net_min
         _huge_flow     = net > 100_000 and ob_spot >= 0.62
-        # Bear market: tighten each path
+        # Sector boost: hot sector = 4th path — positive flow + decent OB enough
+        _sector_path   = (sector_boost and net > 0
+                          and ob_spot >= 0.55 and ratio >= 1.5)
+        # Bear market: tighten each path (sector path stays — sector is strongest signal)
         if market_bias <= -25:
             _good_score    = score >= 7.5
             _strong_signal = ob_spot >= 0.72 and ratio >= 3.0 and net >= net_min * 1.5
             _huge_flow     = net > 150_000 and ob_spot >= 0.65
-        if not (_good_score or _strong_signal or _huge_flow):
+            _sector_path   = (sector_boost and net > 0
+                              and ob_spot >= 0.62 and ratio >= 2.0)
+        if not (_good_score or _strong_signal or _huge_flow or _sector_path):
             if not is_moonshot and not volume_explosion:
                 _rej("quality_fail"); return
 
@@ -3286,10 +3299,10 @@ def scan_sector_liquidity(all_t):
                 if (SECTOR_REGISTRY.get(_base) == sector
                         and _t["vol"] >= 100_000
                         and _t["change"] < 3.0):
-                    _check(_sym, _t, "5m")
+                    _check(_sym, _t, "5m", sector_boost=True)
                     time.sleep(0.08)
 
-        # ── Stage 2: HOT (heat >= 4.0) — full sector scan ──
+        # ── Stage 2: HOT (heat >= 4.0) — full sector scan with boost ──
         is_new_hot = prev < SECTOR_HEAT_MIN and heat >= SECTOR_HEAT_MIN
         is_surge   = (prev >= SECTOR_HEAT_MIN and heat >= SECTOR_HEAT_MIN
                       and heat >= prev * 1.5 and heat >= SECTOR_HEAT_MIN * 1.5)
@@ -3299,8 +3312,11 @@ def scan_sector_liquidity(all_t):
                      icon, sector, heat, prev)
             for _sym, _t in all_t.items():
                 _base = _sym[:-4] if _sym.endswith("USDT") else _sym.replace("USDT", "")
-                if SECTOR_REGISTRY.get(_base) == sector and _t["vol"] >= 100_000:
-                    _check(_sym, _t, "5m")
+                # Hot sector: focus on laggards (change < 8%) — leaders already pumped
+                if (SECTOR_REGISTRY.get(_base) == sector
+                        and _t["vol"] >= 100_000
+                        and _t["change"] < 8.0):
+                    _check(_sym, _t, "5m", sector_boost=True)
                     time.sleep(0.08)
 
     # Update state
