@@ -169,6 +169,7 @@ MEXC_FUTURES = "https://contract.mexc.com/api/v1"
 BINANCE_BASE    = "https://api.binance.com/api/v3"
 BINANCE_FUTURES = "https://fapi.binance.com"
 USE_BINANCE  = os.getenv("USE_BINANCE", "true").lower() == "true"  # disable on Railway
+USE_MEXC     = os.getenv("USE_MEXC",    "false").lower() == "true" # disabled — low signal quality
 
 # ══════════════════════════════════════════════════════
 #  STATE
@@ -451,6 +452,8 @@ def _parse(data, exchange, base_url):
 
 def fetch_mexc():
     """MEXC tickers — works on Railway and VPS (no IP restrictions)"""
+    if not USE_MEXC:
+        return {}
     data = _get(f"{MEXC_BASE}/ticker/24hr")
     if isinstance(data, list) and len(data) > 100:
         out = _parse(data, "MEXC", MEXC_BASE)
@@ -3508,7 +3511,7 @@ def main():
         "🎯 *MAFIO SNIPER v3.2*\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "✅ Bot started\n"
-        f"📡 Exchange: *MEXC* 🟠{'  +  *Binance* 🟡' if USE_BINANCE else ''}\n"
+        f"📡 Exchange: {'*MEXC* 🟠  +  ' if USE_MEXC else ''}*Binance* 🟡\n"
         f"⚡ Fast scan (1m):   every {FAST_SCAN_S}s   δ≥{FAST_TICKER_MOVE}%\n"
         f"😴 Sleep Giant (1m): every {SLEEP_GIANT_S}s  vol≥20x flat coins\n"
         f"🎯 Mid scan  (5m):   every {MID_SCAN_S}s   top 60 movers\n"
