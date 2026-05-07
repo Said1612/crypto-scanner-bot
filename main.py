@@ -2375,15 +2375,14 @@ def should_signal(tier_name: str, bias: int, exchange: str = "MEXC") -> bool:
 def _is_late_entry(price, high_24h, low_24h):
     # type: (float, float, float) -> bool
     """
-    True if price is in the top 8% of the 24h range (≥92% position).
-    Prevents SIGNUSDT/ONTUSDT-type signals that fire when the move is already done.
-    Threshold: 0.92 — only blocks coins literally at the top of their daily range.
+    True if price is in the top 15% of the 24h range (≥85% position).
+    Prevents signals that fire when the move is already done.
     """
     rng = high_24h - low_24h
     if rng <= 0:
         return False
     pos = (price - low_24h) / rng
-    return pos >= 0.92
+    return pos >= 0.85
 
 
 def _register_confirm(sym, scanner_name):
@@ -2645,6 +2644,10 @@ def scan_supertrend(all_t):
         except Exception:
             _move_1h = change
 
+        # Block late-pump entries: if 1h move > 12% the move is already done
+        if _move_1h > 12.0:
+            _rj("st_late_pump"); continue
+
         # Detect flip: bearish→bullish within last 12 candles (12h window)
         # trend[-1]=True + one of previous 12 candles was bearish
         # Extended from 6h: catches ORDI/WAL/SAGA type that flip 7-12h before peak
@@ -2685,8 +2688,7 @@ def scan_supertrend(all_t):
             _rj("st_low_ratio"); continue
 
         # Position guard: block near-top entries
-        # BZ (90%) / AR (88%) = price already at the top of 24h range
-        if pos24 > 0.85:
+        if pos24 > 0.78:
             _rj("st_high_pos"); continue
 
         # Stale flip + high position = late entry into old trend
