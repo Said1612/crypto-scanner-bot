@@ -3596,7 +3596,8 @@ def main():
                     _mark_report_sent(_date_str, "daily")
                     last_report       = now
                     _last_report_time = now
-                    send_daily_report()
+                    # Daily report disabled — misleading for long-term positions
+                    # send_daily_report()
 
             # Weekly — fires Sunday at REPORT_HOUR:05-09 UTC, once per week
             if (_utc.weekday() == 6 and _utc.hour == REPORT_HOUR
