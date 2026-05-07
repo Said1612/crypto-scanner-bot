@@ -2440,7 +2440,7 @@ def fast_scan(all_t):
     prev_prices = {sym: t["price"] for sym, t in all_t.items()}
     if not movers: return
     movers.sort(key=lambda x: -x[1])
-    for sym, _, ticker in movers[:30]:
+    for sym, _, ticker in movers[:50]:
         _check(sym, ticker, "1m")   # 1m klines: candle completes every 60s → spike visible immediately
         time.sleep(0.05)
 
@@ -2466,7 +2466,7 @@ def mid_scan(all_t):
         [(s, t) for s, t in all_t.items()
          if t["vol"] >= 150_000 and 2.0 <= t["change"] <= 70.0],
         key=lambda x: -x[1]["change"]
-    )[:80]
+    )[:100]
 
     # DOGS fix: top 30 Binance Mid/Large by volume (vol >= $10M, change >= 0%)
     # A large-cap coin at +0% change falls outside the top-80 by change but its
