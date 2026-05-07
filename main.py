@@ -910,7 +910,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
                  high24=0.0, low24=0.0, badge="🔔1",
                  funding_label="Spot", ob_label="⚪ Balanced", ob_pct=50,
                  score=0.0, moonshot=False, momentum=False, vol_explosion=False,
-                 interval="1h", is_flash=False, signal_type=None):
+                 interval="1h", is_flash=False, signal_type=None, is_alpha=False):
     global signal_count
     signal_count += 1
 
@@ -918,6 +918,13 @@ def build_signal(sym, price, change, buy_v, sell_v,
     net      = buy_v - sell_v
     ratio    = buy_v / sell_v if sell_v > 0 else 99.0
     ex_icon  = "🟡" if exchange == "Binance" else "🟠"
+    # Market type label shown next to coin name
+    if exchange == "MEXC":
+        _mkt_label = "MEXC"
+    elif is_alpha:
+        _mkt_label = "Alpha"
+    else:
+        _mkt_label = "Spot"
 
     # Position from bottom (% of 24h range)
     rng = high24 - low24
@@ -980,7 +987,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
         f"{_type_line}"
         f"{_flash_tag}"
         f"\n"
-        f"🆕 *#{base}* 💀 · Signal #{signal_count} {badge}\n"
+        f"🆕 *#{base}* 💀 · {_mkt_label} · Signal #{signal_count} {badge}\n"
         f"💰 Price: `${_fp(price)}`\n"
         f"📈 {_tf} Move: `+{move:.2f}%` ⚡\n"
         f"📍 Position: `%{pos_from_bottom} from Bottom` {pos_icon}\n"
@@ -2224,7 +2231,8 @@ def _check(sym, ticker, interval, sector_boost=False):
                        momentum=momentum_bypass,
                        vol_explosion=volume_explosion,
                        interval=interval,
-                       is_flash=is_flash)
+                       is_flash=is_flash,
+                       is_alpha=ticker.get("futures_only", False))
     ai_str, ai_blocked = _ai_assess(sym, exchange, tier["name"], "main",
                                     score, ob_spot, ratio, pos24, spike, net, move, funding_label)
     if ai_blocked:
@@ -2760,6 +2768,7 @@ def scan_supertrend(all_t):
             ob_label=ob_lbl, ob_pct=int(ob_spot * 100),
             score=score, interval="1h",
             signal_type="SUPERTREND BREAKOUT 📈",
+            is_alpha=ticker.get("futures_only", False),
         )
 
         ai_str, ai_blocked = _ai_assess(sym, exchange, tier["name"], "supertrend",
@@ -3024,7 +3033,7 @@ def scan_quiet_accum(all_t):
             f"{'━'*20}\n"
             f"💀 *MAFIO SNIPER* 📡\n"
             f"\n"
-            f"🆕 *#{sym[:-4]}* 💀 · Signal #{signal_count} {badge}\n"
+            f"🆕 *#{sym[:-4]}* 💀 · {'Alpha' if t.get('futures_only') else ('MEXC' if exchange == 'MEXC' else 'Spot')} · Signal #{signal_count} {badge}\n"
             f"💰 Price: `${_fp(price)}`\n"
             f"📉 24h Change: `{t['change']:+.2f}%`\n"
             f"📍 Position: `%{pos_pct} from Bottom` ✅\n"
