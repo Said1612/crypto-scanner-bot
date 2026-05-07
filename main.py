@@ -186,8 +186,10 @@ last_super    = 0.0
 last_accum    = 0.0
 last_sg       = 0.0
 last_sector   = 0.0
+last_trend    = 0.0
 last_bias_log = 0.0
-ACCUM_SCAN_S  = 300   # every 5 min
+ACCUM_SCAN_S     = 300    # every 5 min
+TREND_FOLLOW_S   = 1800   # every 30 min
 last_report        = 0.0   # last daily report sent (unix ts)
 last_report_date   = ""    # "YYYY-MM-DD" — ensures exactly one report per calendar day
 _last_report_time  = 0.0   # cooldown: prevents duplicate /report within 120s
@@ -212,6 +214,7 @@ _ms_dedup            : Dict[str, float] = {}  # {sym_ms: ts} — prevents duplic
 _sector_heat_prev    : Dict[str, float] = {}  # previous heat per sector
 _sector_alerted      : Dict[str, float] = {}  # {sector: last_hot_scan_ts}
 _sector_warm_alerted : Dict[str, float] = {}  # {sector: last_warm_scan_ts}
+_trend_dedup         : Dict[str, float] = {}  # {sym: last_trend_signal_ts} 12h cooldown
 
 # ══════════════════════════════════════════════════════
 #  LOGGING
@@ -3309,6 +3312,135 @@ def scan_sector_liquidity(all_t):
 
 
 # ══════════════════════════════════════════════════════
+#  TREND FOLLOW SCANNER — catches slow grind uptrends (ZEC-type)
+#  Runs every 30 min using daily klines — no spike required
+# ══════════════════════════════════════════════════════
+
+def _fetch_daily_klines(sym: str, exchange: str, days: int = 14):
+    """Fetch daily klines. Returns list of (close, volume) tuples, oldest first."""
+    try:
+        if exchange == "Binance":
+            url  = "https://api.binance.com/api/v3/klines"
+        else:
+            url  = "https://api.mexc.com/api/v3/klines"
+        data = _get(url, {"symbol": sym, "interval": "1d", "limit": days})
+        if not data or not isinstance(data, list):
+            return []
+        return [(float(c[4]), float(c[5])) for c in data]   # (close, volume)
+    except Exception as e:
+        log.debug("daily_klines %s: %s", sym, e)
+        return []
+
+
+def _ema(values: list, period: int) -> float:
+    """Exponential moving average of a list."""
+    if not values:
+        return 0.0
+    k   = 2 / (period + 1)
+    ema = values[0]
+    for v in values[1:]:
+        ema = v * k + ema * (1 - k)
+    return ema
+
+
+def scan_trend_follow(all_t):
+    """
+    Catches coins in sustained multi-day uptrends (ZEC-type slow grind).
+    Criteria: price > EMA10d + 7d gain > 15% + volume increasing.
+    Runs every 30 min. 12h cooldown per coin.
+    """
+    now = time.time()
+    # Focus on Binance Mid/Large with decent 24h vol — slow grinders are liquid coins
+    candidates = [
+        (sym, t) for sym, t in all_t.items()
+        if t["exchange"] == "Binance"
+        and t["vol"] >= 3_000_000          # Mid cap minimum
+        and t["change"] >= 1.5             # still moving today
+        and t["change"] <= 25.0            # not already spiking (handled by main scan)
+        and now - _trend_dedup.get(sym, 0) >= 43200   # 12h cooldown
+        and now - alerted.get(sym, 0) >= COOLDOWN
+        and sym not in tracking
+    ]
+
+    fired = 0
+    for sym, t in candidates:
+        try:
+            klines = _fetch_daily_klines(sym, "Binance", days=14)
+            if len(klines) < 10:
+                continue
+
+            closes  = [c for c, v in klines]
+            volumes = [v for c, v in klines]
+            price   = closes[-1]
+
+            # EMA trend: price must be above EMA(10d)
+            ema10 = _ema(closes[:-1], 10)   # EMA of last 9 days (excluding today)
+            if price <= ema10 * 1.01:       # price must be at least 1% above EMA
+                continue
+
+            # 7-day gain: must be up 15%+ in the last 7 days
+            gain_7d = (price - closes[-8]) / closes[-8] * 100 if closes[-8] > 0 else 0
+            if gain_7d < 15.0:
+                continue
+
+            # Volume trend: last 3-day avg must be above 7-day avg (accelerating)
+            vol_3d  = sum(volumes[-4:-1]) / 3 if len(volumes) >= 4 else 0
+            vol_7d  = sum(volumes[-8:-1]) / 7 if len(volumes) >= 8 else 0
+            if vol_3d < vol_7d * 0.8:      # allow slight dip (80% threshold)
+                continue
+
+            # Position check: not at extreme of 24h range
+            pos24 = t.get("pos24_pct", t["change"])
+            if t["high24"] > 0 and t["low24"] > 0:
+                rng = t["high24"] - t["low24"]
+                pos24 = (price - t["low24"]) / rng * 100 if rng > 0 else 50
+
+            # Build and send trend signal
+            _trend_dedup[sym]  = now
+            alerted[sym]       = now
+            base               = sym[:-4]
+            tier               = get_tier(t["vol"])
+            tp1 = price * 1.10
+            tp2 = price * 1.25
+            tp3 = price * 1.50
+            sl  = price * 0.92   # wider SL for trend — grind can have pullbacks
+
+            msg = (
+                f"📈 *TREND FOLLOW*\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"💀 MAFIO SNIPER 📡\n"
+                f"\n"
+                f"🆕 *#{base}* 📈 · Trend Signal\n"
+                f"💰 Price: `${_fp(price)}`\n"
+                f"📅 7d Gain: `+{gain_7d:.1f}%`\n"
+                f"📊 EMA10d: `${ema10:.4f}` ✅ Above trend\n"
+                f"📍 Position: %{int(pos24)} from Bottom\n"
+                f"\n"
+                f"💹 Volume: 3d avg `{_fv(vol_3d)}$` vs 7d `{_fv(vol_7d)}$`\n"
+                f"💰 24h Vol: `{_fv(t['vol'])}$`\n"
+                f"\n"
+                f"🎯 TP1: `${_fp(tp1)}` (+10%)\n"
+                f"🎯 TP2: `${_fp(tp2)}` (+25%)\n"
+                f"🎯 TP3: `${_fp(tp3)}` (+50%)\n"
+                f"🛑 SL:  `${_fp(sl)}` (-8%)\n"
+                f"🟡 Exchange: Binance\n"
+                f"🕐 {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M')} UTC\n"
+                f"━━━━━━━━━━━━━━━━━━━━"
+            )
+            send(msg)
+            fired += 1
+            log.info("TREND_FOLLOW %s gain7d=+%.1f%% ema10=%.4f vol3d=%s",
+                     sym, gain_7d, ema10, _fv(vol_3d))
+            time.sleep(0.3)
+
+        except Exception as e:
+            log.debug("trend_follow %s: %s", sym, e)
+
+    if fired:
+        log.info("scan_trend_follow: fired=%d", fired)
+
+
+# ══════════════════════════════════════════════════════
 #  REPORT DEDUP — file-based lock prevents duplicate sends
 #  across multiple bot instances (nohup + systemd race)
 # ══════════════════════════════════════════════════════
@@ -3339,7 +3471,7 @@ def _mark_report_sent(key: str, report_type: str):
 # ══════════════════════════════════════════════════════
 
 def main():
-    global last_fast, last_slow, last_super, last_accum, last_sg, last_sector, last_report, last_report_date, last_weekly_date, last_monthly_date
+    global last_fast, last_slow, last_super, last_accum, last_sg, last_sector, last_trend, last_report, last_report_date, last_weekly_date, last_monthly_date
     log.info("🎯 MAFIO SNIPER — starting")
     clear_bot_commands()
     register_commands()
@@ -3360,7 +3492,8 @@ def main():
         "📈 Market Bias: Breadth + CVD + Taker-buy\n"
         "💰 Funding Rate: Bullish/Bearish detection\n"
         f"🔕 Cooldown: {COOLDOWN//3600}h per coin\n"
-        f"🌊 Sector Liquidity: every {SECTOR_SCAN_S//60}min — {len(set(SECTOR_REGISTRY.values()))} sectors"
+        f"🌊 Sector Liquidity: every {SECTOR_SCAN_S//60}min — {len(set(SECTOR_REGISTRY.values()))} sectors\n"
+        f"📈 Trend Follow: every {TREND_FOLLOW_S//60}min — Binance Mid/Large grind"
     )
 
     while True:
@@ -3468,6 +3601,11 @@ def main():
             if now - last_sector >= SECTOR_SCAN_S:
                 last_sector = now
                 scan_sector_liquidity(all_t)
+
+            global last_trend
+            if now - last_trend >= TREND_FOLLOW_S:
+                last_trend = now
+                scan_trend_follow(all_t)
 
         except KeyboardInterrupt:
             log.info("Stopped."); break
