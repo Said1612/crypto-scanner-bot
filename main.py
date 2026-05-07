@@ -2169,6 +2169,8 @@ def _check(sym, ticker, interval, sector_boost=False):
     # MEXC: strict score required (shallow liquidity, unreliable OB)
     if exchange == "MEXC":
         _mexc_floor = 8.0 if market_bias > -25 else 8.5
+        if sector_boost:
+            _mexc_floor = max(_mexc_floor - 1.0, 7.0)  # sector heat = relax MEXC floor
         if score < _mexc_floor:
             _rej("low_score"); return
     else:
@@ -3216,10 +3218,13 @@ SECTOR_REGISTRY: Dict[str, str] = {
     "ACM":"Sports","JUV":"Sports","CITY":"Sports","OG":"Sports",
     "AFC":"Sports","ALPINE":"Sports","PORTO":"Sports","LAZ":"Sports",
 
-    # 🟠 Binance Alpha — dynamically populated at runtime from futures_only coins
-    # Static seeds only as fallback (runtime registration covers all Alpha coins)
+    # 🟠 Binance Alpha — runtime auto-registers futures_only Binance coins
+    # MEXC-listed Alpha coins added manually (no Binance FAPI pair)
     "EVAA":"BNB Alpha","RAVE":"BNB Alpha","B3":"BNB Alpha","SIREN":"BNB Alpha",
     "LAB":"BNB Alpha","FLOCK":"BNB Alpha","FHE":"BNB Alpha","BLUM":"BNB Alpha",
+    "PENGUIN":"BNB Alpha","BLESS":"BNB Alpha","ELON":"BNB Alpha","KOMA":"BNB Alpha",
+    "MAJOR":"BNB Alpha","PNUT":"BNB Alpha","ACT":"BNB Alpha","MOODENG":"BNB Alpha",
+    "GOAT":"BNB Alpha","CHILLGUY":"BNB Alpha","NEIRO":"BNB Alpha","LUCE":"BNB Alpha",
 }
 
 SECTOR_ICONS: Dict[str, str] = {
