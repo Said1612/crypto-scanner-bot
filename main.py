@@ -3215,6 +3215,15 @@ SECTOR_REGISTRY: Dict[str, str] = {
     "CHZ":"Sports","SANTOS":"Sports","BAR":"Sports","PSG":"Sports",
     "ACM":"Sports","JUV":"Sports","CITY":"Sports","OG":"Sports",
     "AFC":"Sports","ALPINE":"Sports","PORTO":"Sports","LAZ":"Sports",
+
+    # 🟠 Binance Alpha (pre-listing / Alpha marketplace tokens)
+    "EVAA":"BNB Alpha","B3":"BNB Alpha","SIREN":"BNB Alpha","LAB":"BNB Alpha",
+    "FLOCK":"BNB Alpha","FHE":"BNB Alpha","BLUM":"BNB Alpha","BLESS":"BNB Alpha",
+    "PENGUIN":"BNB Alpha","ELON":"BNB Alpha","RAVE":"BNB Alpha","KOMA":"BNB Alpha",
+    "CATI":"BNB Alpha","HMSTR":"BNB Alpha","MAJOR":"BNB Alpha","ROCKY":"BNB Alpha",
+    "BANANA_A":"BNB Alpha","PNUT":"BNB Alpha","ACT":"BNB Alpha","MOODENG":"BNB Alpha",
+    "GOAT":"BNB Alpha","CHILLGUY":"BNB Alpha","TURBO":"BNB Alpha","NEIRO":"BNB Alpha",
+    "LUCE":"BNB Alpha","DEVIN":"BNB Alpha","ANON":"BNB Alpha","GRIFT":"BNB Alpha",
 }
 
 SECTOR_ICONS: Dict[str, str] = {
@@ -3223,7 +3232,7 @@ SECTOR_ICONS: Dict[str, str] = {
     "NFT":"🖼️","Payments":"💰","Privacy":"🔒","Exchange":"🏦",
     "TON Eco":"🔵","SOL Eco":"☀️","BNB Eco":"🔶","LST":"🌊",
     "RWA":"💼","Web3":"🌐","ZK":"🛡️","Interop":"🌍",
-    "DePIN":"📡","Sports":"🏆","Other":"🔮",
+    "DePIN":"📡","Sports":"🏆","BNB Alpha":"🟠","Other":"🔮",
 }
 
 
