@@ -1488,21 +1488,8 @@ def _fire_ms(sym, ms, gain, now_price, entry, elapsed, exchange):
 
     # Send image card for milestones >= 5%
     if ms >= 5:
-        img_bytes = _make_milestone_image(base, gain, entry, now_price, exchange)
-        if img_bytes:
-            caption = (
-                f"{'━' * 20}\n"
-                f"{icon} {base}USDT  *+{ms}% milestone reached*\n"
-                f"📊 Max gain:    `+{gain:.2f}%`\n"
-                f"💰 Price now:   `${_fp(now_price)}`\n"
-                f"🏁 Entry:       `${_fp(entry)}`\n"
-                f"⏱ Achieved in:  {_tstr(elapsed)}\n"
-                f"{ex_icon} {exchange}"
-            )
-            _send_photo(img_bytes, caption)
-            log.info("MS %-14s +%d%% max=+%.2f%% in %s [%s]",
-                     sym, ms, gain, _tstr(elapsed), exchange)
-            return
+        # Image removed — send text only
+        pass
 
     sig_msg_id = tracking.get(sym, {}).get("sig_msg_id", 0)
     keyboard   = _trade_keyboard(sym, exchange, sig_msg_id)
