@@ -1039,6 +1039,7 @@ def check_milestones(all_t):
         # 2. Stop-loss alert only — no auto-close, signal stays active
         if gain <= SIGNAL_SL_PCT and not info.get("sl_alerted"):
             info["sl_alerted"] = True
+            save_state()   # persist flag before firing — prevents duplicate on restart
             _fire_stoploss(sym, gain, t["price"], info["entry"],
                            int(elapsed), info["exchange"])
 
