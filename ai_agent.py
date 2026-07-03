@@ -1,289 +1,420 @@
 """
-MAFIO AI Agent — Per-Exchange Signal Quality Classifier
-Two separate models: Binance and MEXC — eliminates exchange-penalty bias.
+MAFIO AI Agent v3 — Pattern Matching + Self-Learning
+-----------------------------------------------------
+v3 improvements over v2:
+• Pattern Matching (k-NN): finds 3 most similar historical signals and reports
+  their actual outcomes — "SAGA +19% ✅, ERA +12% ✅, DIS -6% ❌"
+• Uses fractal features (FS, H) + OI in similarity calculation
+• Probability based on nearest-neighbor win rate (more accurate than linear scoring)
+• Blends k-NN probability with learned weights for best of both approaches
+• Re-trains after every 10 new completed signals (same as v2)
 """
 
-import json
-import math
-import os
-import warnings
-warnings.filterwarnings("ignore")
+import json, os, math, logging, time
+from typing import Dict, Any, List, Tuple
 
-import numpy as np
-from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.model_selection import cross_val_score
-from sklearn.neighbors import NearestNeighbors
+log = logging.getLogger("mafio.ai")
 
-DATA_FILE = os.path.join(os.path.dirname(__file__), "signal_history.json")
+SIGNAL_DB    = "signal_history.json"
+WEIGHTS_FILE = "ai_weights.json"
 
-# ── Encoding maps ─────────────────────────────────────────────────────────────
-SCANNER_MAP = {
-    "scalp": 0, "momentum": 1, "moonshot": 2, "quiet_accum": 3,
-    "supertrend": 4, "volume_explosion": 5, "low_conviction": 6, "main": 7,
+# ── Feature normalization ranges for k-NN distance ──────────────────────────
+_FEAT_RANGES = {
+    "score":         (0.0,  10.0),
+    "fractal_score": (0.0,  10.0),
+    "ob_spot":       (0.40,  1.0),
+    "spike":         (1.0,  30.0),
+    "pos24":         (0.0,   1.0),
+    "net_usd":       (0.0, 500_000),
+    "h_value":       (0.40,  0.80),
+    "oi_delta":      (-10.0, 15.0),
 }
-FUNDING_MAP = {"neutral": 0, "long": 1, "short": 2, "covering": 0}
-TIER_MAP    = {"Small": 0, "Mid": 1, "Large": 2}
 
-WIN_OUTCOMES  = {"success", "partial"}
-LOSS_OUTCOMES = {"stoploss", "reversal", "timeout"}
-SKIP_OUTCOMES = {"active", "unknown", "historical", None}
+# Feature weights for linear scoring (v2 baseline, updated by training)
+_DEFAULT_WEIGHTS = {
+    "ob_spot":  1.5,
+    "ratio":    1.2,
+    "spike":    1.0,
+    "pos24":   -1.0,
+    "net_usd":  0.8,
+    "score":    0.5,
+}
 
+_FEAT_BINS = {
+    "ob_spot": [0.50, 0.55, 0.60, 0.65, 0.70, 0.80],
+    "ratio":   [1.5,  2.0,  3.0,  4.0,  6.0, 10.0],
+    "spike":   [1.5,  2.5,  4.0,  6.0, 10.0, 20.0],
+    "pos24":   [0.10, 0.20, 0.30, 0.40, 0.55, 0.70],
+    "net_usd": [5_000, 15_000, 40_000, 100_000, 300_000, 1_000_000],
+    "score":   [4.0,  5.0,  6.0,  7.0,  8.0,  9.0],
+}
 
-def _encode(val, mapping, default=0):
-    if val is None:
-        return default
-    return mapping.get(val, mapping.get(str(val).strip().lower(), default))
+_SCANNER_BASE = {
+    "moonshot":        85,
+    "volume_explosion":70,
+    "main":            65,
+    "slow_scan":       65,
+    "supertrend":      62,
+    "scan_supertrend": 62,
+    "mid_scan":        60,
+    "fast_scan":       58,
+    "accum":           55,
+    "quiet_accum":     50,
+    "momentum":        45,
+}
 
-
-def _safe(val, default=0.0):
-    try:
-        return float(val) if val is not None else default
-    except (TypeError, ValueError):
-        return default
-
-
-# ── Features (no exchange_enc — handled by separate models) ───────────────────
-FEATURE_COLS = [
-    "ob_spot", "ratio", "score", "pos24", "spike",
-    "net_usd_log", "move_pct", "scanner_enc", "funding_enc", "tier_enc",
-]
-
-
-def extract_features(rec: dict) -> list:
-    net_usd = _safe(rec.get("net_usd"), 0.0)
-    net_log = math.log1p(abs(net_usd)) * (1 if net_usd >= 0 else -1)
-    return [
-        _safe(rec.get("ob_spot"),   0.75),
-        _safe(rec.get("ratio"),     3.0),
-        _safe(rec.get("score"),     7.0),
-        _safe(rec.get("pos24"),     30.0),
-        _safe(rec.get("spike"),     2.0),
-        net_log,
-        _safe(rec.get("move_pct"), 1.0),
-        _encode(rec.get("scanner"), SCANNER_MAP),
-        _encode(rec.get("funding"), FUNDING_MAP),
-        _encode(rec.get("tier"),    TIER_MAP),
-    ]
+_TIER_BASE = {
+    "Large": 68,
+    "Mid":   65,
+    "Small": 62,
+    "Micro": 55,
+}
 
 
-# ── Per-exchange sub-model ────────────────────────────────────────────────────
-class _ExModel:
-    def __init__(self, name: str, records: list):
-        self.name    = name
-        self.records = records
-        self.model   = None
-        self.nb      = None
-        self.cv_acc  = 0.0
-        self.trained = False
-
-        X = [extract_features(r) for r in records]
-        y = [1 if r["outcome"] in WIN_OUTCOMES else 0 for r in records]
-
-        if len(X) < 6:
-            return
-
-        X_arr = np.array(X)
-        y_arr = np.array(y)
-
-        # Need at least 2 classes to train classifier
-        if len(set(y)) < 2:
-            return
-
-        self.model = GradientBoostingClassifier(
-            n_estimators=200, max_depth=4,
-            learning_rate=0.05, random_state=42,
-        )
-        self.model.fit(X_arr, y_arr)
-
-        n_splits = min(5, len(X))
-        cv = cross_val_score(self.model, X_arr, y_arr,
-                             cv=n_splits, scoring="accuracy")
-        self.cv_acc = cv.mean()
-
-        self.nb = NearestNeighbors(
-            n_neighbors=min(5, len(X)), metric="euclidean"
-        )
-        self.nb.fit(X_arr)
-        self._X = X_arr
-        self.trained = True
-
-        wins = int(y_arr.sum())
-        print(f"  [{name}] Signals: {len(X)} | Wins: {wins} | "
-              f"Losses: {len(X)-wins} | CV: {self.cv_acc:.0%}")
-
-    def predict(self, feats: list) -> tuple:
-        X = np.array([feats])
-        prob = float(self.model.predict_proba(X)[0][1])
-        dists, idxs = self.nb.kneighbors(X)
-        similar = []
-        for dist, idx in zip(dists[0], idxs[0]):
-            r = self.records[idx]
-            similar.append({
-                "sym":      r["sym"],
-                "outcome":  r["outcome"],
-                "gain":     r.get("max_gain_pct"),
-                "score":    r.get("score"),
-                "scanner":  r.get("scanner"),
-                "distance": round(float(dist), 2),
-            })
-        return prob, similar
-
-
-# ── Main agent ────────────────────────────────────────────────────────────────
 class MafioAgent:
-
     def __init__(self):
-        self._models: dict[str, _ExModel] = {}
-        self._fallback: _ExModel | None   = None
-        self.trained = False
-        self._load_and_train()
+        self._weights      = dict(_DEFAULT_WEIGHTS)
+        self._scanner_adj  : Dict[str, float] = {}
+        self._tier_adj     : Dict[str, float] = {}
+        self._trained_on   = 0
+        self._last_train   = 0.0
+        self._new_outcomes = 0
+        self._history      : List[dict] = []   # all signals for pattern matching
 
-    def _load_and_train(self):
-        with open(DATA_FILE, "r", encoding="utf-8") as f:
-            all_signals = json.load(f)
+        self._load_weights()
+        self._train()
 
-        confirmed = [
-            s for s in all_signals
-            if s.get("outcome") in WIN_OUTCOMES | LOSS_OUTCOMES
-        ]
+    # ── Training ─────────────────────────────────────────────────────────────
 
-        if len(confirmed) < 10:
-            print("⚠️  Not enough confirmed signals for training (< 10)")
+    def _train(self):
+        """Load history and retrain weights from completed signals."""
+        try:
+            with open(SIGNAL_DB) as f:
+                self._history = json.load(f)
+        except Exception:
+            self._history = []
             return
 
-        # Group by exchange
-        by_exchange: dict[str, list] = {}
-        for s in confirmed:
-            ex = s.get("exchange", "Unknown")
-            by_exchange.setdefault(ex, []).append(s)
-
-        print("✅ Model ready — per-exchange training:")
-        for ex, recs in by_exchange.items():
-            m = _ExModel(ex, recs)
-            if m.trained:
-                self._models[ex] = m
-
-        # Fallback: all exchanges combined
-        self._fallback = _ExModel("All", confirmed)
-        self.trained   = True
-
-    # ── Predict ───────────────────────────────────────────────────────────────
-    def predict(self, signal: dict) -> dict:
-        if not self.trained:
-            return {"error": "Model not trained yet"}
-
-        exchange = signal.get("exchange", "")
-        model    = self._models.get(exchange) or self._fallback
-
-        if not model or not model.trained:
-            return {"error": f"No model for exchange: {exchange}"}
-
-        feats         = extract_features(signal)
-        prob, similar = model.predict(feats)
-        warnings_list = _rule_warnings(signal)
-
-        if prob >= 0.72:
-            verdict, emoji = "✅ Promising Entry", "🟢"
-        elif prob >= 0.55:
-            verdict, emoji = "🟡 Cautious Entry", "🟡"
-        else:
-            verdict, emoji = "❌ Avoid",           "🔴"
-
-        return {
-            "prob":     round(prob * 100, 1),
-            "verdict":  verdict,
-            "emoji":    emoji,
-            "similar":  similar,
-            "warnings": warnings_list,
-            "cv_acc":   round(model.cv_acc * 100, 1),
-            "model":    model.name,
-        }
-
-    # ── Pretty print ──────────────────────────────────────────────────────────
-    def evaluate(self, signal: dict) -> str:
-        r = self.predict(signal)
-        if "error" in r:
-            return r["error"]
-
-        sym   = signal.get("sym", "???")
-        lines = [
-            "━━━━━━━━━━━━━━━━━━━━",
-            f"🤖 MAFIO AI [{r['model']}] — {sym}",
-            "━━━━━━━━━━━━━━━━━━━━",
-            f"{r['emoji']} Success Probability : {r['prob']}%",
-            f"🎯 Recommendation     : {r['verdict']}",
-            f"📐 Model Accuracy     : {r['cv_acc']}% ({r['model']} model)",
-            "━━━━━━━━━━━━━━━━━━━━",
+        completed = [
+            s for s in self._history
+            if s.get("outcome", "active") != "active"
+            and s.get("max_gain_pct") is not None
+            and abs(s.get("max_gain_pct", 0)) >= 1.0   # exclude no-data zero records
         ]
 
-        if r["warnings"]:
-            lines.append("⚠️  Warnings:")
-            for w in r["warnings"]:
-                lines.append(f"   • {w}")
-            lines.append("━━━━━━━━━━━━━━━━━━━━")
+        if len(completed) < 10:
+            log.info("AI: not enough history (%d records) — using defaults", len(completed))
+            return
 
-        lines.append("🔍 Similar past signals:")
-        for s in r["similar"][:3]:
-            gain_str = f"+{s['gain']}%" if s["gain"] else "N/A"
-            icon     = "✅" if s["outcome"] in WIN_OUTCOMES else "❌"
-            lines.append(
-                f"   {icon} {s['sym']} | {s['outcome']} | {gain_str} | score {s['score']}"
+        if len(completed) == self._trained_on:
+            return
+
+        wins  = [s for s in completed if s.get("max_gain_pct", 0) >= 5
+                 or s.get("outcome") == "stoploss_recovered"]
+        loses = [s for s in completed if s.get("max_gain_pct", 0) < 0]
+
+        def _avg(lst, key):
+            vals = [float(s.get(key) or 0) for s in lst if s.get(key) is not None]
+            return sum(vals) / len(vals) if vals else 0.0
+
+        for feat, default in _DEFAULT_WEIGHTS.items():
+            avg_w = _avg(wins,  feat)
+            avg_l = _avg(loses, feat)
+            if avg_w == 0 and avg_l == 0:
+                self._weights[feat] = default
+                continue
+            diff  = avg_w - avg_l
+            total = abs(avg_w) + abs(avg_l) + 1e-9
+            adj   = (diff / total) * 2.0
+            self._weights[feat] = round(default * 0.4 + adj * 0.6, 3)
+
+        if self._weights["pos24"] > 0:
+            self._weights["pos24"] = -self._weights["pos24"]
+
+        sc_stats: Dict[str, list] = {}
+        for s in completed:
+            sc = s.get("scanner", "main")
+            sc_stats.setdefault(sc, []).append(s.get("max_gain_pct", 0))
+        for sc, vals in sc_stats.items():
+            win_rate = sum(1 for v in vals if v >= 5) / len(vals)
+            avg_gain = sum(vals) / len(vals)
+            self._scanner_adj[sc] = round((win_rate - 0.50) * 40 + (avg_gain / 10), 1)
+
+        tier_stats: Dict[str, list] = {}
+        for s in completed:
+            tier = s.get("tier", "Unknown")
+            tier_stats.setdefault(tier, []).append(s.get("max_gain_pct", 0))
+        for tier, vals in tier_stats.items():
+            win_rate = sum(1 for v in vals if v >= 5) / len(vals)
+            self._tier_adj[tier] = round((win_rate - 0.50) * 30, 1)
+
+        self._trained_on   = len(completed)
+        self._last_train   = time.time()
+        self._new_outcomes = 0
+        self._save_weights()
+
+        log.info(
+            "AI v3 retrained: %d completed | %d total history | weights=%s",
+            len(completed), len(self._history), self._weights
+        )
+
+    def notify_outcome(self):
+        self._new_outcomes += 1
+        if self._new_outcomes >= 10:
+            self._train()
+
+    def force_retrain(self):
+        """Force immediate retrain — call after retroactive max_gain updates."""
+        self._trained_on = -1  # invalidate cache so _train() doesn't skip
+        self._train()
+
+    # ── Pattern Matching (k-NN) ───────────────────────────────────────────────
+
+    def _normalize(self, val: float, feat: str) -> float:
+        mn, mx = _FEAT_RANGES.get(feat, (0.0, 1.0))
+        rng = mx - mn
+        return (float(val) - mn) / rng if rng > 0 else 0.5
+
+    def _distance(self, a: dict, b: dict) -> float:
+        """Euclidean distance in normalized feature space."""
+        total = 0.0
+        count = 0
+        for feat in _FEAT_RANGES:
+            av = a.get(feat)
+            bv = b.get(feat)
+            if av is None or bv is None:
+                continue
+            try:
+                diff   = self._normalize(float(av), feat) - self._normalize(float(bv), feat)
+                total += diff * diff
+                count += 1
+            except (TypeError, ValueError):
+                continue
+        return math.sqrt(total / count) if count > 0 else 1.0
+
+    def _find_similar(self, sig: dict, n: int = 3) -> List[dict]:
+        """Return n completed signals most similar to sig by feature distance.
+        Prefers same exchange — Binance signals only match Binance history.
+        Deduplicates by sym — only the closest signal per coin is kept."""
+        sig_exchange = sig.get("exchange")
+
+        def _base_filter(s):
+            return (
+                s.get("outcome", "active") != "active"
+                and s.get("max_gain_pct") is not None
+                and abs(s.get("max_gain_pct", 0)) >= 1.0
+                and s.get("sym") != sig.get("sym")
             )
 
-        lines.append("━━━━━━━━━━━━━━━━━━━━")
+        def _dedup_by_sym(ranked: list) -> list:
+            """Keep only the closest (first) entry per sym."""
+            seen = set()
+            result = []
+            for s in ranked:
+                sym = s.get("sym")
+                if sym not in seen:
+                    seen.add(sym)
+                    result.append(s)
+            return result
+
+        # Try same-exchange pool first
+        if sig_exchange:
+            same_ex = [s for s in self._history if _base_filter(s) and s.get("exchange") == sig_exchange]
+            if len(same_ex) >= 1:
+                ranked = sorted(same_ex, key=lambda s: self._distance(sig, s))
+                return _dedup_by_sym(ranked)[:n]
+
+        # Fallback: all exchanges (e.g. MEXC signal or empty same-exchange history)
+        candidates = [s for s in self._history if _base_filter(s)]
+        if not candidates:
+            return []
+        ranked = sorted(candidates, key=lambda s: self._distance(sig, s))
+        return _dedup_by_sym(ranked)[:n]
+
+    def _similar_summary(self, similar: List[dict]) -> Tuple[float, str]:
+        """
+        Returns (win_prob_0_100, display_string) from a list of similar signals.
+        win_prob is fraction that achieved >= +5% peak.
+        Shows peak gain + drawdown when available: "AIO ▲+71% ▼-12%"
+        """
+        if not similar:
+            return 0.0, ""
+
+        wins     = sum(1 for s in similar if s.get("max_gain_pct", 0) >= 5)
+        win_prob = wins / len(similar) * 100
+
+        parts = []
+        for s in similar:
+            peak = s.get("max_gain_pct", 0)
+            dd   = s.get("max_drawdown_pct")   # None for old records without retro update
+            sym  = s.get("sym", "?").replace("USDT", "")
+            sign = "+" if peak >= 0 else ""
+            icon = "✅" if peak >= 5 else ("❌" if peak < 0 else "⚠️")
+            if dd is not None and dd < -3.0:
+                # Show drawdown only if meaningful (> -3%)
+                parts.append(f"{sym} ▲{sign}{peak:.0f}% ▼{dd:.0f}% {icon}")
+            else:
+                parts.append(f"{sym} {sign}{peak:.0f}% {icon}")
+
+        return win_prob, " · ".join(parts)
+
+    # ── Weights persistence ───────────────────────────────────────────────────
+
+    def _save_weights(self):
+        try:
+            with open(WEIGHTS_FILE, "w") as f:
+                json.dump({
+                    "weights":      self._weights,
+                    "scanner_adj":  self._scanner_adj,
+                    "tier_adj":     self._tier_adj,
+                    "trained_on":   self._trained_on,
+                    "ts":           time.time(),
+                }, f, indent=2)
+        except Exception as e:
+            log.warning("AI weights save failed: %s", e)
+
+    def _load_weights(self):
+        try:
+            with open(WEIGHTS_FILE) as f:
+                data = json.load(f)
+            self._weights      = data.get("weights",      dict(_DEFAULT_WEIGHTS))
+            self._scanner_adj  = data.get("scanner_adj",  {})
+            self._tier_adj     = data.get("tier_adj",     {})
+            self._trained_on   = data.get("trained_on",   0)
+            log.info("AI weights loaded: trained_on=%d", self._trained_on)
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            log.warning("AI weights load failed: %s", e)
+
+    # ── Scoring ───────────────────────────────────────────────────────────────
+
+    def _feature_score(self, sig: dict) -> float:
+        """Linear weighted score 0-100 (v2 baseline)."""
+        total = 0.0
+        max_p = 0.0
+        for feat, weight in self._weights.items():
+            val  = float(sig.get(feat) or 0)
+            bins = _FEAT_BINS.get(feat, [])
+            if not bins:
+                continue
+            idx = sum(1 for b in bins if val >= b)
+            if feat == "pos24":
+                idx = len(bins) - idx
+            norm  = idx / len(bins)
+            total += norm * abs(weight)
+            max_p += abs(weight)
+        return (total / max_p * 100) if max_p > 0 else 50.0
+
+    # ── Main predict ─────────────────────────────────────────────────────────
+
+    def predict(self, sig: dict) -> dict:
+        """
+        Return {prob, verdict, emoji, warnings, similar_str, model}.
+        prob: 0-100 — estimated probability signal reaches +5%.
+        similar_str: display string of 3 most similar past trades.
+        """
+        scanner = sig.get("scanner", "main")
+        tier    = sig.get("tier",    "Unknown")
+
+        # ── v2 baseline (linear) ──────────────────────────────────────────
+        base       = _SCANNER_BASE.get(scanner, 60)
+        base      += self._scanner_adj.get(scanner, 0)
+        base      += self._tier_adj.get(tier, 0)
+        tier_base  = _TIER_BASE.get(tier, 60)
+        base       = base * 0.6 + tier_base * 0.4
+        feat_score = self._feature_score(sig)
+        linear_prob = base * 0.50 + feat_score * 0.50
+
+        # ── v3 pattern matching (k-NN) ────────────────────────────────────
+        similar     = self._find_similar(sig, n=3)
+        knn_prob, similar_str = self._similar_summary(similar)
+
+        # Blend: if enough similar signals, weight k-NN more heavily
+        if len(similar) >= 3:
+            prob = round(linear_prob * 0.35 + knn_prob * 0.65)
+        elif len(similar) >= 1:
+            prob = round(linear_prob * 0.60 + knn_prob * 0.40)
+        else:
+            prob = round(linear_prob)
+
+        prob = max(30, min(98, prob))
+
+        # ── Warnings ──────────────────────────────────────────────────────
+        warnings = []
+        ob  = float(sig.get("ob_spot")       or 0)
+        rat = float(sig.get("ratio")         or 0)
+        spk = float(sig.get("spike")         or 0)
+        pos = float(sig.get("pos24")         or 0)
+        net = float(sig.get("net_usd")       or 0)
+        scr = float(sig.get("score")         or 0)
+        fs  = float(sig.get("fractal_score") or 0)
+        h   = float(sig.get("h_value")       or 0)
+
+        if pos > 0.65:
+            warnings.append(f"Late entry ({int(pos*100)}% of range) — exhaustion risk")
+        elif ob < 0.55:
+            warnings.append(f"Weak OB ({int(ob*100)}% bids) — seller pressure")
+        elif net < 15_000:
+            warnings.append(f"Low net flow (${net/1000:.0f}K) — limited conviction")
+        elif h > 0 and h < 0.53:
+            warnings.append(f"Random market (H={h:.2f}) — no trending edge")
+        elif fs > 0 and fs < 6.0:
+            warnings.append(f"Moderate fractal structure (FS={fs:.0f})")
+
+        # ── Exceptional setup highlights ──────────────────────────────────
+        highlights = []
+        if spk >= 50:
+            highlights.append(f"explosive volume ({spk:.0f}x above avg)")
+        elif spk >= 10:
+            highlights.append(f"strong volume surge ({spk:.0f}x)")
+        if ob >= 0.72:
+            highlights.append(f"healthy OB ({int(ob*100)}% bids)")
+        if rat >= 5.0:
+            highlights.append(f"high buy ratio ({rat:.1f}x)")
+        if fs >= 8.0:
+            highlights.append(f"strong fractal (FS={fs:.0f})")
+        brain_str = ", ".join(highlights[:2]) if highlights else ""
+
+        # ── Verdict ───────────────────────────────────────────────────────
+        if prob >= 75:
+            verdict, emoji = "✅ Strong Entry",     "🟢"
+        elif prob >= 58:
+            verdict, emoji = "🟡 Moderate — manage risk", "🟡"
+        else:
+            verdict, emoji = "🔴 Avoid",             "🔴"
+
+        model = f"v3({self._trained_on}sig)"
+
+        return {
+            "prob":        prob,
+            "verdict":     verdict,
+            "emoji":       emoji,
+            "warnings":    warnings[:1],
+            "brain_str":   brain_str,
+            "similar_str": similar_str,
+            "model":       model,
+        }
+
+    def summary(self) -> str:
+        lines = [
+            f"🤖 *AI Agent v3 — Pattern Matching*",
+            f"History: `{len(self._history)}` signals · Trained: `{self._trained_on}` completed",
+            "",
+            "*Feature Weights (learned):*",
+        ]
+        for feat, w in self._weights.items():
+            direction = "↑ good" if w > 0 else "↓ risk"
+            lines.append(f"  `{feat:<12}` weight=`{w:+.2f}` {direction}")
+
+        if self._scanner_adj:
+            lines.append("\n*Scanner win-rate adjustments:*")
+            for sc, adj in sorted(self._scanner_adj.items(), key=lambda x: -x[1]):
+                lines.append(f"  `{sc:<18}` `{adj:+.1f}` pts")
+
+        if self._tier_adj:
+            lines.append("\n*Tier adjustments:*")
+            for t, adj in sorted(self._tier_adj.items(), key=lambda x: -x[1]):
+                lines.append(f"  `{t:<8}` `{adj:+.1f}` pts")
+
         return "\n".join(lines)
-
-
-# ── Rule-based warning flags ──────────────────────────────────────────────────
-def _rule_warnings(s: dict) -> list:
-    warns    = []
-    exchange = s.get("exchange", "")
-    ob       = _safe(s.get("ob_spot"), 0)
-    ratio    = _safe(s.get("ratio"),   0)
-    chg      = _safe(s.get("move_pct"), 0)
-    pos24    = _safe(s.get("pos24"),   0)
-    score    = _safe(s.get("score"),   0)
-
-    if exchange == "MEXC" and ob >= 0.88 and ratio >= 10:
-        warns.append("MEXC + high ob + large ratio → fake wall risk")
-    if ob < 0.45 and ratio >= 5:
-        warns.append(f"Sellers dominate OB ({ob:.0%}) despite high ratio → institutional dumping")
-    if pos24 >= 60:
-        warns.append(f"Position {pos24:.0f}% from bottom → late entry")
-    if exchange == "MEXC" and ratio >= 20 and chg < -5.0:
-        warns.append("Falling-knife: ratio ≥20x + price falling >5% on MEXC")
-    if score < 7.5:
-        warns.append(f"Low score ({score}) → weak signal")
-    if ob >= 0.93:
-        warns.append(f"ob_spot={ob:.2f} → near fake wall limit (0.95)")
-
-    return warns
-
-
-# ── CLI helper ────────────────────────────────────────────────────────────────
-def evaluate_from_dict(data: dict) -> str:
-    return MafioAgent().evaluate(data)
-
-
-if __name__ == "__main__":
-    agent = MafioAgent()
-    print()
-
-    # SWFTC — was rejected at 30.4% by combined model
-    swftc = {
-        "sym": "SWFTCUSDT", "exchange": "MEXC", "tier": "Small",
-        "scanner": "quiet_accum", "score": 8.5, "ob_spot": 0.67,
-        "ratio": 10.1, "pos24": 2.0, "spike": 6.5,
-        "net_usd": 75300, "move_pct": -0.02, "funding": "neutral",
-    }
-    print(agent.evaluate(swftc))
-    print()
-
-    # ARIA — was rejected at 16.4% by combined model
-    aria = {
-        "sym": "ARIAUSDT", "exchange": "Binance", "tier": "Small",
-        "scanner": "supertrend", "score": 6.1, "ob_spot": 0.63,
-        "ratio": 1.9, "pos24": 45.0, "spike": 6.8,
-        "net_usd": 64600, "move_pct": 10.84, "funding": "neutral",
-    }
-    print(agent.evaluate(aria))
