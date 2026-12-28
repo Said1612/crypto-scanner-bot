@@ -5,7 +5,7 @@ Binance-only scanner
 Detects liquidity entry by tier: Micro / Small / Mid / Large cap
 Based on analysis of real Wolf Flow trades (Mar-Apr 2026)
 """
-BOT_VERSION = "3.6.7"  # bump this with every push — verify after restart
+BOT_VERSION = "3.7.36"  # bump this with every push — verify after restart
 
 import os, time, json, logging, signal as _signal, sys
 from datetime import datetime, timezone
@@ -66,6 +66,31 @@ REDIS_TOKEN    = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
 REDIS_KEY      = "mafio_v31"
 PROXY_URL      = os.getenv("PROXY_URL", "")   # e.g. http://user:pass@host:port
 
+# v3.7.2: alpha_explosion PAUSED. Closed-signal data (n=27): win 11.1%, avg_peak +5.3% —
+# these signals do NOT run (main peaks +45%, volume_explosion +37%). They lose at EVERY pos
+# level (low<0.35 → 10%, high 0.55-0.70 → 12.5%) so the pos cap is not the fix; the whole
+# path underperforms. Clean (post-filter) signals are still shadow-logged as
+# "alpha_explosion_paused" so we can measure whether a future filter flips it positive before
+# re-enabling. Flip to True to resume sending.
+ALPHA_EXPLOSION_ENABLED = False
+
+# v3.7.4: Super-Ratio Bypass DISABLED. The bot rewarded ratio>=20x with bypasses
+# (relaxed spike floor + overridden position limit) as "whale demand". But 298
+# closed signals prove high ratio is the LOSERS' signature: ratio>=5 wins 32%,
+# 5-10=35%, 10-20=15%, >=20=37.5% — all far below the 57% average (losers' median
+# ratio=197, winners=2.68). The bypass was admitting the exact signals that lose.
+# When False, ratio>=20 signals must clear the normal spike + position gates like
+# any other — this does NOT block them, it just removes the free pass. Flip to True
+# to restore the old behavior.
+SUPER_RATIO_BYPASS = False
+
+# v3.7.12: user trades SPOT only. Suppress futures-only signals — they're for coins
+# that don't exist on spot (so un-buyable for a spot trader), and this also drops the
+# stock/commodity PERP signals (CBRS/AMD/QCOM/oil futures) the user doesn't want, while
+# still sending spot tokenized stocks (bStocks like SNDKB) and Alpha (both spot-tradable).
+# Flip to False to receive futures signals again.
+SPOT_ONLY = True
+
 FAST_SCAN_S      = 5     # every 5s — confirmed working: catches REPAI/NEOS/BLINKY type explosions
 SLOW_SCAN_S      = 300   # every 5min (1h klines)
 SUPER_SCAN_S     = 900   # every 15min — SUPERTREND(10,3) flip scanner (BIO/ORDI/币安人生 type)
@@ -105,9 +130,32 @@ STABLECOINS   = {"USDC","BUSD","DAI","TUSD","USDD","FDUSD","USDP","PYUSD","USDB"
                   "EUR","GBP","AUD","JPY","CHF","CAD","TRY","BRL","RUB","KRW","CNY","HKD","SGD","AED","SAR","MXN","PLN","SEK","NOK","DKK",
                   "PAXG","XAUT","OURIEL"}
 SKIP_KEYWORDS = {"UP","DOWN","BULL","BEAR","3L","3S","2L","2S","HEDGE","BVOL","IBVOL"}
+# Leveraged ETF tokens — NOT blocked, only labelled on the signal (v3.7.20).
+# These track a US stock at 2x-5x: SNXXB is Tradr 2X Long SNDK, MUUB is Direxion MU
+# Bull 2X, MVLLB and INTWB are GraniteShares 2X Long. Two properties make them
+# different from anything else the bot signals, and the trader has to know which one
+# is in front of them before sizing:
+#   - volatility drag: the daily rebalance bleeds value in a choppy tape even when the
+#     underlying ends flat, so time in the position works against you by construction.
+#   - the multiplier cuts both ways — a 20% drop in the stock is 40% here. Our own
+#     record has MVLLB at +8% peak against a -35% trough, a pain ratio of 4.4.
+# Kept out of BLACKLIST deliberately: they were among the largest movers on the day
+# this list was written (+31% to +61%), and the decision to trade them is the owner's.
+# Match is on the base symbol, so add new ones exactly as they appear (SNXXB, not SNXX).
+LEVERAGED_TOKENS = {"SNXXB", "MUUB", "MVLLB", "INTWB", "CBRSB", "SNXX",
+                    "SOXLB",   # Direxion Semiconductor Bull 3X — signalled unlabelled (v3.7.22)
+                    "KORUB"}   # Direxion Daily KRE Bull — same 2x-3x ETF family
+
 # Coins to skip permanently: delisted, suspended, or confirmed manipulation-prone
 BLACKLIST     = {"MFT", "APR", "LOOM", "TORN", "ELF", "SPARTA",
                   "XAU", "XAUT", "PAXG", "XAGX",   # Gold/silver commodity tokens
+                  "SNXX", "CBRSB",                   # v3.7.11: LEVERAGED tokens only (Tradr 2X Long SNDK
+                                                     # ETF / Cerebras 5x bStock). These decay via volatility
+                                                     # drag regardless of the underlying — bad to hold; SNXX
+                                                     # hit SL twice. PLAIN tokenized stocks (SNDKB/AMD/QCOM/
+                                                     # CBRS) were UN-blocked at the user's request: they trade
+                                                     # them on Spot and some ran +100% — profit is the goal,
+                                                     # not asset-class purity. (Flag leveraged names on sight.)
                   "LSM",                             # Confirmed wash-trading manipulation (97% fake bids)
                   "TOMO",                            # Delisted/rebranded — stale API data causes false sleeping giant loops
                   "FTM",                             # Rebranded to SONIC — old ticker shows ghost volume
@@ -214,6 +262,10 @@ COIN_CATEGORIES = {
 }
 
 BINANCE_BASE          = "https://api.binance.com/api/v3"
+# v3.7.13: referenced by _retroactive_peak_update for legacy exchange="MEXC" rows in
+# signal_history.json but never defined — every MEXC record raised NameError (swallowed),
+# so their true peak/drawdown was never repaired. Live scanning is Binance-only now.
+MEXC_BASE             = "https://api.mexc.com/api/v3"
 BINANCE_FUTURES       = "https://fapi.binance.com"
 BINANCE_ALPHA_TOKEN_URL = "https://www.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list"
 USE_BINANCE  = os.getenv("USE_BINANCE", "true").lower() == "true"
@@ -438,16 +490,24 @@ def _tracking_payload() -> dict:
     """Serialize tracking + alerted for save (handles set → list for JSON)."""
     return {
         "alerted":      dict(alerted),
-        "tracking":     {k: {**v, "hit": list(v["hit"])} for k, v in tracking.items()},
+        # .get on "hit": a legacy/hand-edited entry missing the key used to raise
+        # KeyError here — outside save_state's try — permanently breaking every save.
+        "tracking":     {k: {**v, "hit": list(v.get("hit", []))} for k, v in tracking.items()},
         "signal_count": signal_count,
+        # v3.7.13: the circuit breaker lived only in memory, so any restart during its
+        # 4h block resumed signalling immediately and reset the consecutive-SL streak.
+        "cb_consecutive_sl": _cb_consecutive_sl,
+        "cb_blocked_until":  _cb_blocked_until,
     }
 
 def save_state():
     payload = _tracking_payload()
     # Always save to local file — primary backup that survives Redis outages
     try:
-        with open(TRACKING_FILE, "w") as f:
-            json.dump(payload, f)
+        _tmp = TRACKING_FILE + ".tmp"                 # v3.7.5: atomic write — a SIGTERM
+        with open(_tmp, "w") as f:                    # mid-json.dump was truncating the file,
+            json.dump(payload, f)                     # wiping ALL open positions on restart.
+        os.replace(_tmp, TRACKING_FILE)
     except Exception as e:
         log.debug("tracking_state local save: %s", e)
     # Also push to Redis if configured (for multi-instance sync)
@@ -455,16 +515,26 @@ def save_state():
         _redis("POST", f"/set/{REDIS_KEY}", {"value": json.dumps(payload)})
     # Always persist daily_results to local JSON
     try:
-        with open(DAILY_LOG, "w") as f:
+        _tmp = DAILY_LOG + ".tmp"                     # v3.7.5: atomic write (see above)
+        with open(_tmp, "w") as f:
             json.dump(daily_results, f)
+        os.replace(_tmp, DAILY_LOG)
     except Exception as e:
         log.debug("daily_log save: %s", e)
 
 def _load_tracking_from(s: dict):
     """Apply a saved state dict into global alerted/tracking/signal_count."""
-    global signal_count
+    global signal_count, _cb_consecutive_sl, _cb_blocked_until
     alerted.update(s.get("alerted", {}))
     signal_count = int(s.get("signal_count", signal_count))
+    # v3.7.13: restore the circuit breaker. Take the strictest of the saved and current
+    # values so merging Redis + local state can only ever extend a block, never shorten
+    # one — a restart must not be a way to escape the 4h cool-off.
+    try:
+        _cb_consecutive_sl = max(_cb_consecutive_sl, int(s.get("cb_consecutive_sl", 0)))
+        _cb_blocked_until  = max(_cb_blocked_until, float(s.get("cb_blocked_until", 0.0)))
+    except (TypeError, ValueError):
+        pass
     now = time.time()
     for k, v in s.get("tracking", {}).items():
         v["hit"] = set(v.get("hit", []))
@@ -540,6 +610,8 @@ def _save_signal_db():
 # eval_rejected.py replay approach returned "nodata" for ~70% of them).
 REJECTED_DB       = "rejected_signals.json"
 _rejected_db: List[dict] = []            # in-memory, mirrors _signal_db pattern
+_rej_save_pending = False                # sticky dirty flag — stays set until a save succeeds
+_rej_last_save    = 0.0                  # last successful save time (throttle)
 _rej_log_dedup: Dict[str, float] = {}    # {sym: last_logged_ts} — 1h cooldown per coin
 REJ_WIN_PCT  =  5.0
 REJ_LOSS_PCT = -8.0
@@ -554,14 +626,21 @@ def _load_rejected_db():
     except Exception:
         _rejected_db = []
 
-def _save_rejected_db():
+def _save_rejected_db() -> bool:
+    """Returns True only when the file actually landed on disk (v3.7.13).
+
+    The caller clears the sticky dirty flag; clearing it after a failed write loses
+    one-shot outcome flips (pending → would_win) exactly as before v3.7.3.
+    """
     try:
         tmp = REJECTED_DB + ".tmp"
         with open(tmp, "w") as f:
             json.dump(_rejected_db, f, ensure_ascii=False)
         os.replace(tmp, REJECTED_DB)
+        return True
     except Exception as e:
         log.debug("rejected_db save: %s", e)
+        return False
 
 def _log_rejected(sym, price, reason, extra=None):
     """Append a blocked signal (capped, deduped) with pending shadow outcome."""
@@ -625,9 +704,14 @@ def _update_rejected_outcomes(all_t):
 def _db_add(sym, price, exchange, tier_name, scanner,
             ratio, ob_spot, score, pos24, spike, net, move, funding,
             fractal_score=None, h_value=None, oi_delta=None, fra=None,
-            is_alpha=False):
+            is_alpha=False, mkt_cap=0.0, chain_lq=0.0, fcf=None, interval=None,
+            ls_ratio=None):
     """Record a new signal with all parameters for future ML training."""
     _fra_d = fra or {}
+    # liq_ratio: on-chain liquidity as a fraction of market cap — tests the user's
+    # hypothesis that a healthy liquidity-to-mktcap ratio precedes real explosions
+    # (thin liq vs a big mktcap = manipulable/illiquid). Only meaningful for Alpha.
+    _liq_ratio = round(chain_lq / mkt_cap, 4) if (mkt_cap and mkt_cap > 0) else None
     _signal_db.append({
         "id":           f"{sym}_{int(time.time())}",
         "sym":          sym,
@@ -639,6 +723,9 @@ def _db_add(sym, price, exchange, tier_name, scanner,
         "scanner":      scanner,        # main / supertrend / accum
         "is_alpha":     is_alpha,       # True = Binance Alpha token (different dynamics)
         "market_bias":  market_bias,
+        # v3.7.13: kline interval the spike/move were measured on (1m / 5m / 60m / 1m_sg).
+        # Without it, spike and move_pct are not comparable across scanners after the fact.
+        "interval":     interval,
         # Signal metrics (features for ML)
         "price_entry":  price,
         "ratio":        round(ratio, 3),
@@ -649,10 +736,23 @@ def _db_add(sym, price, exchange, tier_name, scanner,
         "net_usd":      round(net, 0),
         "move_pct":     round(move, 2),
         "funding":      funding,
+        # On-chain size/liquidity (Alpha) — for the liq/mktcap explosion study
+        "mkt_cap":      round(mkt_cap, 0) if mkt_cap else None,
+        "chain_lq":     round(chain_lq, 0) if chain_lq else None,
+        "liq_ratio":    _liq_ratio,     # chain_lq / mkt_cap (None if unknown)
         # Fractal aggregate
         "fractal_score": fractal_score,
         "h_value":       round(h_value, 4) if h_value is not None else None,
+        # v3.7.7: log FCF so we can build a rigorous FCF win-rate breakdown later.
+        # Live evidence keeps showing FCF<0.9 fails by close (HYPER 0.79, AIN 0.85,
+        # ALPINE 0.64, SNXX 0.86 all SL) while FCF>1.1 runs (ON 1.32 +17%, PORTO 1.31).
+        "fcf":           round(fcf, 3) if fcf is not None else None,
         "oi_delta":      round(oi_delta, 2) if oi_delta is not None else None,
+        # v3.7.29: store L/S so the SETUP grade (which penalizes crowded longs) is
+        # fully reconstructable by grade_vs_outcome — without it, that validator
+        # cannot apply the crowding cap and its A+ bucket is polluted with the very
+        # crowded losers the live grade demotes.
+        "ls_ratio":      round(ls_ratio, 3) if ls_ratio is not None else None,
         # Fractal detail components (for pattern analysis)
         "fra_verdict":      _fra_d.get("verdict"),
         "fra_quad":         bool(_fra_d.get("quad_valid")),
@@ -692,12 +792,21 @@ def _db_coin_fatigue(sym, days: int = 7, min_signals: int = 2, min_gain: float =
     return best < min_gain
 
 
-def _db_close(sym, outcome, max_gain, price_exit, duration_min, reason):
-    """Update outcome when a signal closes (stop-loss / timeout / expired)."""
+def _db_close(sym, outcome, max_gain, price_exit, duration_min, reason, max_dd=None):
+    """Update outcome when a signal closes (stop-loss / timeout / expired).
+
+    max_dd: live-tracked deepest drawdown from entry (tracking[sym]["min"], <= 0).
+    v3.7.13: this was computed live and shown in Telegram ("📉 Max loss") but never
+    persisted, so max_drawdown_pct stayed None on every winner — making the
+    early-drawdown pattern (the strongest observed predictor) impossible to analyse
+    from stored data. _retroactive_peak_update may later refine it from klines.
+    """
     for rec in reversed(_signal_db):
         if rec["sym"] == sym and rec["outcome"] == "active":
             rec["outcome"]      = outcome
             rec["max_gain_pct"] = round(max_gain, 2)
+            if max_dd is not None:
+                rec["max_drawdown_pct"] = round(max_dd, 2)
             rec["price_exit"]   = price_exit
             rec["duration_min"] = duration_min
             rec["close_reason"] = reason
@@ -709,26 +818,33 @@ def _db_close(sym, outcome, max_gain, price_exit, duration_min, reason):
                 _fractal_agent.record_outcome(sym, max_gain)
             return
 
-def _retroactive_peak_update(max_per_call: int = 3):
+def _retroactive_peak_update(max_per_call: int = 5):
     """
-    For timed-out signals (last 14 days), fetch real 1h klines and record:
-      - max_gain_pct   : highest peak reached from entry (before reversal)
-      - max_drawdown_pct: deepest trough reached from entry (can be negative)
+    For every closed signal of the last 14 days, replay the 1h klines and record what
+    actually happened rather than what the 30s tracking loop happened to observe:
+      - max_gain_pct    : highest peak reached from entry
+      - max_drawdown_pct: deepest trough reached from entry (negative below entry)
 
     Example: coin entered $1 → peaked at $2 (+100%) → crashed to $0.60 (-40%)
-      max_gain_pct    = +100%  (the real opportunity available)
-      max_drawdown_pct= -40%   (the worst moment after entry)
+      max_gain_pct     = +100%  (the real opportunity available)
+      max_drawdown_pct = -40%   (the worst moment after entry)
 
-    This gives AI full picture — a signal that peaked +100% is a winner even if
-    the coin later fell below entry. Without this, all timeout signals look weak.
+    Both columns are the basis for every filter decision, and the live values are
+    biased low on the same side for winners and losers alike, so the comparison
+    between them is only trustworthy once this has run over both.
     """
     now    = time.time()
     cutoff = now - 14 * 86400
 
-    # Include both timeout AND stoploss — some SL-triggered signals recovered strongly
+    # Every closed outcome, not just the losing ones. Live tracking polls every 30s and
+    # therefore reads a peak that is systematically too low — HEI was recorded at +10.32%
+    # while the klines show it actually reached +30.07%. Correcting only losers left the
+    # winners understated too, so every comparison between the two groups was drawn on
+    # numbers biased in the same direction.
+    _RETRO_OUTCOMES = ("timeout", "stoploss", "peak_then_sl", "success")
     candidates = [
         rec for rec in _signal_db
-        if rec.get("outcome") in ("timeout", "stoploss")
+        if rec.get("outcome") in _RETRO_OUTCOMES
         and (rec.get("timestamp") or 0) >= cutoff
         and not rec.get("retro_updated")
     ]
@@ -750,7 +866,10 @@ def _retroactive_peak_update(max_per_call: int = 3):
             base_url  = MEXC_BASE if exchange == "MEXC" else BINANCE_BASE
             start_ms  = signal_ts * 1000
             hours_ago = max(1, int((now - signal_ts) / 3600))
-            limit     = min(hours_ago + 1, 168)   # cap at 7 days of 1h candles
+            # 400 covers the full 14-day candidate window (Binance allows up to 1000).
+            # The old 168 cap stopped 7 days after entry, so anything that kept running
+            # past that — ON is still climbing on day 9 — had its peak cut off.
+            limit     = min(hours_ago + 1, 400)
 
             r = S.get(f"{base_url}/klines",
                       params={"symbol": sym, "interval": "1h",
@@ -775,8 +894,17 @@ def _retroactive_peak_update(max_per_call: int = 3):
                 rec["max_gain_pct"] = round(true_peak, 2)
                 changed = True
 
-            # Always update drawdown — shows real risk profile
-            rec["max_drawdown_pct"] = round(true_drawdown, 2)
+            # Always update drawdown — shows real risk profile.
+            # This counts as a change: the value is written unconditionally, but the save
+            # below used to be gated on `changed`, which only tracked the peak. A record
+            # whose peak was already accurate had its freshly computed drawdown dropped
+            # on the next restart, along with the retro_updated flag — so the same API
+            # calls were repeated forever and the column stayed empty.
+            _prev_dd = rec.get("max_drawdown_pct")
+            _new_dd  = round(true_drawdown, 2)
+            if _prev_dd is None or abs((_prev_dd or 0.0) - _new_dd) > 0.01:
+                changed = True
+            rec["max_drawdown_pct"] = _new_dd
 
             # Stoploss that recovered strongly → reclassify for AI training
             if rec.get("outcome") == "stoploss" and true_peak >= 5.0:
@@ -795,11 +923,14 @@ def _retroactive_peak_update(max_per_call: int = 3):
             log.debug("retro_peak error %s: %s", sym, _rpe)
             rec["retro_updated"] = True
 
-    if updated:
+    # Save whenever anything was processed, not only when a value moved. Every path in
+    # the loop sets retro_updated, and if that flag is not persisted the same records are
+    # fetched again after every restart while never being marked done.
+    if candidates[:max_per_call]:
         _save_signal_db()
-        if _ai_agent is not None:
-            _ai_agent.force_retrain()
-            log.info("RETRO_PEAK: %d records updated → AI retrained", updated)
+    if updated and _ai_agent is not None:
+        _ai_agent.force_retrain()
+        log.info("RETRO_PEAK: %d records updated → AI retrained", updated)
 
 
 # ══════════════════════════════════════════════════════
@@ -1003,9 +1134,13 @@ def fetch_oi_ls(sym: str) -> dict:
     if cached and (now - cached["ts"]) < OI_TTL:
         return cached
 
+    # "ok": False marks a neutral fallback (no futures market, API error, bad payload).
+    # v3.7.13: without it, a failed fetch recorded oi_delta = 0.0 in the signal DB,
+    # indistinguishable from genuinely flat open interest. Gates keep using the neutral
+    # numbers exactly as before — only the logged value now becomes None on failure.
     default = {"oi_delta_1h": 0.0, "expanding": False, "contracting": False,
                "ls_ratio": 1.0, "short_squeeze": False, "long_crowded": False,
-               "label": "", "ts": now}
+               "label": "", "ts": now, "ok": False}
     try:
         # ── OI history (30m intervals, last 3 → ~1h change) ──────────────
         hist = _get(f"{BINANCE_FUTURES}/futures/data/openInterestHist",
@@ -1048,7 +1183,7 @@ def fetch_oi_ls(sym: str) -> dict:
         result = {"oi_delta_1h": round(delta, 2), "expanding": expanding,
                   "contracting": contracting, "ls_ratio": ls_ratio,
                   "short_squeeze": short_squeeze, "long_crowded": long_crowded,
-                  "label": label, "ts": now}
+                  "label": label, "ts": now, "ok": True}
         _oi_cache[sym] = result
         return result
 
@@ -1243,7 +1378,8 @@ def _ai_assess(sym, exchange, tier, scanner, score,
                fractal_score=None, h_value=None, oi_delta=None,
                min_prob=0, crowded_longs=False,
                is_moonshot=False, fra_verdict=None, fra_res_pct=999.0,
-               verdict_pts=None, is_alpha=False) -> tuple:
+               verdict_pts=None, is_alpha=False,
+               volume_explosion=False, momentum_bypass=False) -> tuple:
     """Return (ai_text, blocked). blocked=True when AI is bearish + confirming danger pattern.
     min_prob: if set, also blocks when AI probability is below this threshold.
     crowded_longs: if True, blocks when AI < 50% (long squeeze risk).
@@ -1300,6 +1436,12 @@ def _ai_assess(sym, exchange, tier, scanner, score,
         #   - ratio ≥ 4.0: overwhelming real demand overrides AI doubt
         # Data: DOLO blocked by Jy gate (-0.15) regardless of AI. CHIP (1.1x spike) blocked by
         # verdict pts < 5.0. This gate only targets regular signals with no quality bypass.
+        # v3.7.13: volume_explosion / momentum_bypass are now PARAMETERS. They used to be
+        # read as module globals that do not exist (they are locals of _check), so this
+        # line raised NameError for every non-moonshot signal — swallowed by the except
+        # below, which returned ("", False). That made the whole AI assessment silently
+        # dead (no 🤖 line, every block condition unreachable) except on moonshots, where
+        # `not is_moonshot` short-circuits before the undefined name is evaluated.
         strong_ai_dissent = (not is_moonshot
                              and not volume_explosion
                              and not momentum_bypass
@@ -1342,8 +1484,18 @@ def _notify_once(key: str, ttl: int = 300) -> bool:
     now = time.time()
     try:
         # If lock exists and is still fresh → already sent by another process
-        if os.path.exists(path) and now - os.path.getmtime(path) < ttl:
-            return False
+        if os.path.exists(path):
+            if now - os.path.getmtime(path) < ttl:
+                return False
+            # v3.7.13: the lock is STALE — it must be removed, otherwise the O_EXCL
+            # below raises FileExistsError and we return False forever. Nothing else
+            # unlinks these files, so every key fired exactly once per container and
+            # then went permanently silent (e.g. only the first stop-loss alert per
+            # coin was ever delivered).
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass          # another process cleaned it up first — fine, race on O_EXCL
         # Atomic create: O_EXCL ensures only ONE process succeeds even in a race
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         os.write(fd, str(now).encode())
@@ -1525,6 +1677,151 @@ def _market_type(t):
         return "Futures"
     return "Spot"
 
+def _momentum_warning(ratio, spike, pos24):
+    """Display-only flag (never blocks) for 'loud/likely-extended' signals — an
+    extreme buyer ratio OR huge volume surge combined with a mid-high position
+    usually means the explosion already happened, so entry is late. PHAROS
+    (surge 82x, pos 62%) and ZORA (ratio 9.7x, pos 55%) hit SL right after firing.
+    NOT a block: loud signals still win 36-54% (SNDK ratio 9.1x, BNRS ratio 5.5x),
+    so blocking would kill winners too — this only warns the reader to verify entry."""
+    # ratio >= 5 chosen from the explosion-signature study: ratio 5+ won only 32%
+    # (n=62) while losers averaged ratio 244x and winners ~3x. High ratio at a
+    # mid/high position = the loud, late phase that reverts. Still display-only:
+    # a high-ratio signal at a LOW position (SNDK ratio 9x, pos 9% → +16%) is fine,
+    # so the pos>=0.55 guard keeps early accumulation unwarned.
+    try:
+        if pos24 is not None and (ratio >= 5.0 or spike >= 30.0) and pos24 >= 0.55:
+            return "⚠️ *High momentum* — may already be extended, verify entry\n"
+    except Exception:
+        pass
+    return ""
+
+def _setup_grade(ratio, pos24, net, scanner, ls_ratio=None, fcf=None, oi_expanding=None,
+                 market_bias=None):
+    """v3.7.27 — auto quality read from the win-rate tables in analyze_signals
+    (n=351 closed signals). NOT advice and NOT a block: it only tells the reader
+    which historical bucket this setup falls in, so a good signal is legible at a
+    glance instead of every one looking alike. Every number below is measured:
+
+      Ratio  <1.5 -> 90% win · 1.5-2 -> 52% · 2-3 -> 42% · 10-20 -> 7.7% (worst)
+      pos24  0.40-0.65 (golden) -> 51-55% · <0.40 -> 35%
+      scanner main/supertrend -> 57-59% · volume_explosion -> 57% · moonshot/momentum -> 28-30%
+      net    $5-30K -> 47-68% · >$100K -> 34%
+
+    v3.7.28 — added the two factors the first live batch showed the grade was
+    blind to: WIF graded GOOD while carrying L/S 2.20 (crowded longs) and FCF
+    0.86. Crowded L/S is one of the strongest losers in the data (L/S>2.5 = 0
+    clean wins) and weak FCF flags hollow flow. Both are optional: a scanner that
+    does not compute them (e.g. supertrend) passes None and they are skipped.
+    """
+    pts, plus, minus = 0, [], []
+
+    if ratio < 1.5:
+        pts += 3; plus.append("Ratio<1.5 (91% win)")
+    elif ratio < 2.0:
+        pts += 2; plus.append("Ratio<2.0 (46%)")
+    elif ratio < 3.0:
+        pts += 1
+    elif ratio < 5.0:
+        pts += 1; plus.append("Ratio 3-5x (40% win)")   # v3.7.33: 40% win, +29.6% peak
+    elif 10.0 <= ratio < 20.0:
+        pts -= 3; minus.append(f"Ratio {ratio:.0f}x (18% win)")
+    elif ratio >= 5.0:
+        pts -= 1; minus.append(f"Ratio {ratio:.0f}x high")
+
+    if 0.40 <= pos24 <= 0.65:
+        pts += 2; plus.append("pos golden (55%)")
+    elif 0.65 < pos24 <= 0.75:
+        pts += 1
+    elif pos24 < 0.40:
+        pts -= 1; minus.append("pos<0.40 (35%)")
+
+    if scanner in ("main", "supertrend"):
+        pts += 2; plus.append(f"{scanner} (58%)")
+    elif scanner == "volume_explosion":
+        pts += 1; plus.append("vol_explosion (57%)")
+    elif scanner in ("moonshot", "momentum"):
+        pts -= 1; minus.append(f"{scanner} (29% win)")
+
+    if 5_000 <= net <= 30_000:
+        pts += 1; plus.append("net sweet-spot")
+    elif net > 100_000:
+        pts -= 1; minus.append("net>$100K (34%)")
+
+    # L/S crowding — but the meaning FLIPS with OI direction (v3.7.32). Crowded longs +
+    # OI EXPANDING = new money still piling in = short-squeeze fuel, which kept winning
+    # (ZKC 2.53/+7.4% OI → +54%, TNSR 2.62/+2.3% OI → +21%). Crowded longs + OI flat or
+    # CONTRACTING = positions unwinding = exhaustion, which lost (WIF 2.20/-0.7% OI → SL).
+    # So a heavy crowd is only a heavy penalty when OI is NOT expanding; with OI expanding
+    # it is a light penalty and can still reach the top tier. This is squeeze mechanics,
+    # confirmed on both sides — not bull-market curve-fitting.
+    _crowd_block_top = False
+    if ls_ratio is not None:
+        if ls_ratio >= 2.5:
+            if oi_expanding:
+                pts -= 1; minus.append(f"L/S {ls_ratio:.1f} crowded, OI expanding (squeeze fuel)")
+            else:
+                pts -= 3; minus.append(f"L/S {ls_ratio:.1f} crowded, OI flat (exhaustion risk)")
+                _crowd_block_top = True
+        elif ls_ratio >= 1.8:
+            pts -= 1; minus.append(f"L/S {ls_ratio:.1f} crowded")
+
+    # FCF — hollow flow. Below the moonshot 0.80 floor = weak buying pressure.
+    if fcf is not None and fcf < 0.80:
+        pts -= 1; minus.append(f"FCF {fcf:.2f} weak")
+
+    # market_bias (v3.7.33) — the strongest NEW factor the 3-month fingerprint revealed:
+    # losers fired in a far weaker tape (avg bias -7.3) than winners (-1.0). The bias gate
+    # blocks the extremes, but moderately-negative breadth still drags, so a signal born in
+    # a weak market reads lower. -100..+100 scale.
+    if market_bias is not None:
+        if market_bias <= -15:
+            pts -= 2; minus.append(f"weak market (bias {market_bias:.0f})")
+        elif market_bias <= -5:
+            pts -= 1; minus.append(f"weak market (bias {market_bias:.0f})")
+
+    if pts >= 5 and not _crowd_block_top:
+        head = "🟢🟢 A+ HIGH PROBABILITY"
+    elif pts >= 3:
+        head = "🟢 GOOD SETUP"
+    elif pts >= 1:
+        head = "🟡 MODERATE"
+    else:
+        head = "🔴 LOW PROBABILITY"
+
+    # v3.7.30 — momentum/moonshot are an asymmetric family: they clean-win only ~29% but
+    # their wins are enormous (龙虾 +103%, COTI +27%, momentum avg peak +27%, moonshot +25%).
+    # A pure win-rate grade reads "LOW/bad" on a signal whose real edge is a rare big payoff,
+    # which is misleading — the reader dismisses a lottery ticket instead of sizing it small
+    # and letting it run. Reframe the low tiers for this family only (vol_explosion keeps its
+    # normal grade; it wins 57%). This does NOT change the point math or the tier used by
+    # grade_vs_outcome — display text only. Full EV-based re-weighting still waits for data.
+    if scanner in ("moonshot", "momentum") and pts < 3:
+        head = "🎲 HIGH-VARIANCE — rare hit, big payoff · small size, let it run"
+
+    # v3.7.34 — 💥 EXPLOSIVE SEED. The one thing that separated the monsters (+50% winners)
+    # from ordinary winners (+20-50%) in the 3-month fingerprint was a SMALL net (median 35K
+    # vs 73K): the big money has not piled in yet, so there is the most room left to run.
+    # Everything else (ratio ~2.7, pos ~0.55, move ~2.5) matched ordinary winners. Flag a
+    # signal that carries that exact monster profile on a reliable scanner so the explosive
+    # ones are visible at a glance. Display-only; does not change the tier.
+    _explosive = (
+        scanner in ("main", "supertrend", "volume_explosion")
+        and 2_000 <= net <= 45_000                 # small net = room to explode
+        and 1.5 <= ratio <= 4.0                    # clean, non-extreme demand
+        and 0.40 <= pos24 <= 0.68                  # golden, not topped
+        and (market_bias is None or market_bias > -5)   # not a weak tape
+    )
+
+    detail = " · ".join(plus[:3])
+    if minus:
+        detail = (detail + ("  ⚠ " if detail else "⚠ ") + " · ".join(minus[:2]))
+    out = f"📋 *SETUP: {head}*\n" + (f"   _{detail}_\n" if detail else "")
+    if _explosive:
+        out += "   💥 *EXPLOSIVE SEED* — matches the +50% monster profile (small net · clean ratio · golden pos)\n"
+    return out
+
+
 def build_signal(sym, price, change, buy_v, sell_v,
                  spike, move, exchange, tier_name, ema_bull,
                  high24=0.0, low24=0.0, badge="🔔1",
@@ -1532,7 +1829,7 @@ def build_signal(sym, price, change, buy_v, sell_v,
                  score=0.0, moonshot=False, momentum=False, vol_explosion=False,
                  interval="1h", is_flash=False, signal_type=None, is_alpha=False,
                  fractal_score=None, oi_label="", counter_trend=False, verdict="",
-                 mkt_label=None):
+                 mkt_label=None, ls_ratio=None, fcf=None, oi_expanding=None):
     global signal_count
     signal_count += 1
 
@@ -1587,10 +1884,43 @@ def build_signal(sym, price, change, buy_v, sell_v,
     else:
         score_label = ""
 
+    # v3.7.18 — measured over 121 closed signals of these two types: held to close they
+    # average -2.3% (volume_explosion, n=83) and -3.0% (moonshot, n=38), while exiting
+    # near the peak averages +16.0% and +12.8%. They are not hold-and-wait setups; the
+    # whole return lives in taking the profit. Every peak_then_sl we tracked — HEI at
+    # +10.3%, LUMIA +8.4%, BMT +6.1%, DODO +5.6% — came from this family and closed on
+    # its stop. Says so on the signal itself, where it can still change the outcome.
+    _grab_tag = ("\n⚡ *QUICK GRAB* — stats: a loss if held, +16% taking profit at target\n"
+                 if (moonshot or vol_explosion) else "")
+
+    # v3.7.20 — see LEVERAGED_TOKENS. Not a block, a label: these are 2x-5x ETFs on a
+    # US stock, so the multiplier applies to the downside too and the daily rebalance
+    # bleeds value in a choppy tape regardless of direction. Sizing and holding time
+    # have to be decided differently, which is only possible if you can tell at a glance.
+    _lev_tag = ("\n🔴 *2X LEVERAGED* — loss is doubled + volatility decay · small size, don't hold\n"
+                if base in LEVERAGED_TOKENS else "")
+
+    # v3.7.27 — auto setup grade from the win-rate data. Derive the scanner from the
+    # flags build_signal already receives (there is no scanner string here).
+    if moonshot:
+        _scanner_name = "moonshot"
+    elif vol_explosion:
+        _scanner_name = "volume_explosion"
+    elif momentum:
+        _scanner_name = "momentum"
+    elif signal_type and "SUPERTREND" in signal_type.upper():
+        _scanner_name = "supertrend"
+    else:
+        _scanner_name = "main"
+    _setup_line = _setup_grade(ratio, pos_from_bottom / 100.0, net, _scanner_name,
+                               ls_ratio=ls_ratio, fcf=fcf, oi_expanding=oi_expanding,
+                               market_bias=market_bias)
+
     _tf        = "1m" if interval in ("1m", "1m_sg") else "1h"
     _flash_tag = "\n⚡ *FLASH PUMP* — Act in seconds or skip\n" if is_flash else ""
     _type_line = f"📈 *{signal_type}*\n" if signal_type else ""
     _counter_tag = "\n🔥 *Counter-trend* — Rising against BTC decline\n" if counter_trend else ""
+    _mom_warn = _momentum_warning(ratio, spike, pos_from_bottom / 100.0)
 
     # TP/SL lines
     tp1, tp2, tp3, sl, sl_pct, tp_pcts = _calc_tp_sl(
@@ -1617,6 +1947,10 @@ def build_signal(sym, price, change, buy_v, sell_v,
         + f"🆕 *#{base}* 💀 · {_mkt_label} · Signal #{signal_count} {badge}\n"
         + f"💰 `${_fp(price)}`  📈 `+{move:.2f}%`  📍 `{pos_from_bottom}%` {pos_icon}\n"
         + (f"{score_label}\n" if score_label else "")
+        + f"{_setup_line}"
+        + (f"{_lev_tag}" if _lev_tag else "")
+        + (f"{_grab_tag}" if _grab_tag else "")
+        + (f"{_mom_warn}" if _mom_warn else "")
         + f"\n"
         + f"⚡ `{spike:.1f}x`  ·  📊 Ratio `{ratio:.1f}x` {int_icon}  ·  📥 `{in_pct}%` 📤 `{out_pct}%`\n"
         + f"💹 Net `+{_fv(net)}`\n"
@@ -1645,12 +1979,17 @@ def check_milestones(all_t):
         # ── Expiry checks (no API needed) ────────────────────────────────
         # 1. Hard limit: 24h max tracking window — remove from memory only, keep DB as active
         if elapsed > TRACK_HOURS * 3600:
-            tracking.pop(sym, None)
-            save_state()
+            # v3.7.5: close via the standard expired path (was popped without _db_close,
+            # orphaning slow winners like BR as outcome="active" forever and starving the
+            # AI trainer of them). _out becomes "success" when max>=5%, else "timeout".
+            expired.append((sym, "timeout"))
             continue
 
         t = all_t.get(sym)
-        if not t: continue
+        # v3.7.5: reject price=0/missing — a transient API glitch (the "x0.0" bug) would
+        # otherwise compute gain=-100%, fire a FALSE stop-loss, close a live winner, and
+        # block re-entry for 24h. Mirrors the guard in _update_rejected_outcomes.
+        if not t or (t.get("price", 0) or 0) <= 0: continue
         gain = (t["price"] - info["entry"]) / info["entry"] * 100.0
         if gain > info.get("max", 0.0):
             info["max"] = gain
@@ -1663,6 +2002,34 @@ def check_milestones(all_t):
                     break
         if gain < info.get("min", 0.0):
             info["min"] = gain
+
+        # ── Pain-ratio warning (v3.7.18) ─────────────────────────────────
+        # |deepest drawdown| / highest peak. Measured across every closed signal that
+        # carries both columns: the clean winners sit at a median of 0.24, the ones that
+        # peaked and then stopped out at 1.14, the outright losses at 1.35. Above 1.0 only
+        # 1 of 33 ever became a clean win, and the best peak in that group was +20%.
+        # It called DODO's reversal while the signal still showed +5.55%; it closed at
+        # -8.41%. Fires once per symbol, and only once the position has actually been up,
+        # so it reads as "this is giving back more than it gave" rather than noise on a
+        # trade that simply started red.
+        _pk, _tr = info.get("max", 0.0), abs(info.get("min", 0.0))
+        if (_pk >= 3.0 and _tr > _pk and not info.get("pain_alerted")
+                and _notify_once(f"pain_{sym}", ttl=86400)):
+            info["pain_alerted"] = True
+            save_state()
+            send(f"━━━━━━━━━━━━━━━━━━━━\n"
+                 f"💀 MAFIO SNIPER 📡\n\n"
+                 f"🩹 HIGH PAIN RATIO — #{sym.replace('USDT','')}\n"
+                 f"━━━━━━━━━━━━━━━━━━━━\n"
+                 f"📈 Peak:      +{_pk:.2f}%\n"
+                 f"📉 Trough:    -{_tr:.2f}%\n"
+                 f"⚖️ Pain ratio: {_tr/max(_pk, 0.01):.2f}\n"
+                 f"💰 Price now:  ${_fp(t['price'])}\n\n"
+                 f"💡 Above 1.0 historically: only 1 of 33 became a clean win\n"
+                 f"   Check your stop — it's giving back more than it gave\n"
+                 f"━━━━━━━━━━━━━━━━━━━━")
+            log.info("PAIN_ALERT %s peak=%.2f%% trough=-%.2f%% ratio=%.2f",
+                     sym, _pk, _tr, _tr / max(_pk, 0.01))
 
         # 2. Stop-loss hit → alert AND close tracking
         # Use per-signal SL from _calc_tp_sl (stored at signal time), fallback to global -5%
@@ -1721,15 +2088,29 @@ def check_milestones(all_t):
         info = tracking.pop(sym, None)
         if info:
             _max   = info.get("max", 0.0)
+            _min   = info.get("min", 0.0)          # v3.7.13: live-tracked deepest drawdown
             _t0    = info.get("t0", now)
             _dur   = int((now - _t0) / 60)
-            _exit  = all_t.get(sym, {}).get("price", info["entry"])
-            _out   = "success" if _max >= 5.0 else reason
-            _db_close(sym, _out, _max, _exit, _dur, reason)
+            # .get on entry: the "corrupted" branch above routes here precisely when
+            # "entry" is missing, and a hard subscript raised KeyError — dropping the
+            # signal from tracking with _db_close never called (record stuck "active").
+            _entry = info.get("entry", 0.0)
+            _exit  = all_t.get(sym, {}).get("price", _entry)
+            # v3.7.13: a signal that peaked >= +5% and THEN stopped out was labelled
+            # "success" while close_reason stayed "stoploss" — one record carrying two
+            # contradictory verdicts. It inflated the win rate and, worse, the AI cited
+            # such coins as successful precedents (e.g. "MVLLB +8% ✅" for a signal that
+            # actually closed at -9.4%). It gets its own class: profitable only with an
+            # actively trailed stop, not a signal that ran to target on its own.
+            if _max >= 5.0:
+                _out = "peak_then_sl" if reason == "stoploss" else "success"
+            else:
+                _out = reason
+            _db_close(sym, _out, _max, _exit, _dur, reason, max_dd=_min)
             _cb_record_outcome(is_sl=(reason == "stoploss"), sym=sym)
             daily_results.append({
                 "sym":      sym,
-                "entry":    info["entry"],
+                "entry":    _entry,
                 "max":      _max,
                 "elapsed":  int(now - _t0),
                 "success":  _max >= 5.0,
@@ -2030,7 +2411,9 @@ def _period_report(period_label: str, days: int):
         return
 
     WIN_OUT  = {"success", "partial", "stoploss_recovered"}
-    LOSS_OUT = {"stoploss", "reversal", "timeout"}
+    # v3.7.13: peak_then_sl closed on a stop, so it belongs on the loss side of the
+    # headline rate — it only pays with an actively trailed stop, never on its own.
+    LOSS_OUT = {"stoploss", "reversal", "timeout", "peak_then_sl"}
 
     wins   = [e for e in entries if e.get("outcome") in WIN_OUT]
     losses = [e for e in entries if e.get("outcome") in LOSS_OUT]
@@ -2219,14 +2602,14 @@ def poll_telegram():
                 if _ai_agent is None:
                     send("❌ AI Agent not active")
                 else:
-                    send(_ai_agent.summary(), parse_mode="Markdown")
+                    send(_ai_agent.summary())   # v3.7.5: send() has no parse_mode kwarg — was TypeError
 
             if text.lower().split("@")[0] == "/fractal_summary":
                 log.info("Manual /fractal_summary from chat %s", cid)
                 if _fractal_agent is None:
-                    send("❌ Fractal Agent غير مفعّل")
+                    send("❌ Fractal Agent not active")
                 else:
-                    send(_fractal_agent.summary(), parse_mode="Markdown")
+                    send(_fractal_agent.summary())   # v3.7.5: send() has no parse_mode kwarg — was TypeError
     except Exception as e:
         log.warning("poll_telegram: %s", e)
 
@@ -2507,6 +2890,18 @@ def _check(sym, ticker, interval, sector_boost=False):
     # momentum_signal: set by scan_trend_follow — must be assigned early (used before line 2775)
     momentum_bypass = ticker.get("momentum_signal", False)
 
+    # v3.7.5: guard a malformed ticker. Four scanners call _check without a per-coin
+    # try/except; a missing key or price=0 would raise deep inside and abort the whole
+    # scan cycle every time (the same bad coin recurs each loop), starving every
+    # lower-ranked coin. Reject early instead of crashing the scan.
+    if (ticker.get("price", 0) or 0) <= 0 or any(k not in ticker for k in ("high24", "low24", "change")):
+        return
+
+    # v3.7.12: spot-only mode — drop futures-only coins (un-buyable for a spot trader,
+    # and covers the stock/commodity perps). Alpha stays (spot-tradable).
+    if SPOT_ONLY and ticker.get("futures_only") and not ticker.get("binance_alpha"):
+        return
+
     # ── Circuit Breaker — blocks signals after 3 consecutive SL hits ──────
     if _cb_is_active():
         resume = datetime.fromtimestamp(_cb_blocked_until, tz=timezone.utc).strftime("%H:%M UTC")
@@ -2734,8 +3129,26 @@ def _check(sym, ticker, interval, sector_boost=False):
     # Alpha coins accumulate with subtler spikes (1.2x) vs regular coins (1.5x)
     _sector_mom_spike_thr = 1.2 if _is_alpha_coin else 1.5
     _sector_mom = _sector_mom_pre and spike >= _sector_mom_spike_thr
+
+    # ── Broad-run bypass (v3.7.25) ──────────────────────────────────────
+    # A coin objectively up ≥12% over 24h is running. The SAME baseline
+    # compression that momentum_bypass documents below (a rising trend lifts its
+    # own volume average, so later candles read UNDER the spike/move floors even
+    # while the run is healthy) hits it in the MAIN scan path too — but the main
+    # path had no correction, only the momentum path did. missed_movers proved the
+    # cost: during a market-wide melt-up, 0% capture — 40 of 42 tradeable winners
+    # (BOME +37%, PEOPLE +31%, NEIRO +31%, ENA +30%…) died on low_spike/low_move.
+    # Relax ONLY those two baseline artifacts. Every loss guard stays active for
+    # these coins: high_pos (line ~3261, NOT bypassed here → tops still blocked),
+    # late_entry, post_peak_dist, dump_wick, wick_distribution, noise_net, and the
+    # ob/flow quality gates. So we stop discarding mid-run coins with room left,
+    # without opening the door to distribution/topping runners. The move<-1.0 hard
+    # floor above still rejects a coin that is actively dumping right now.
+    _trend_bypass = change >= 12.0
+
     # momentum_bypass: 1h candle may be small (0.3-0.8%) while 24h trend is +20-30%
-    if move < move_min and not _sector_mom and not momentum_bypass: _rej(f"low_move({move:.1f}%)"); return
+    if move < move_min and not _sector_mom and not momentum_bypass and not _trend_bypass:
+        _rej(f"low_move({move:.1f}%)"); return
 
     # ── Volume-adjusted ratio: ILV pattern — big spike + lower ratio at breakout start ──
     # High spike (≥5x) = institutional volume → accept lower ratio (early accumulation)
@@ -2755,13 +3168,73 @@ def _check(sym, ticker, interval, sector_boost=False):
     _pre_buy, _pre_sell = fetch_agg_trades(sym, base_url,
                                             minutes=60 if interval in ("60m", "1h") else 10)
     _pre_ratio = _pre_buy / _pre_sell if _pre_sell > 0 else 99.0
-    super_ratio = _pre_ratio >= 20.0
+    super_ratio = _pre_ratio >= 20.0 and SUPER_RATIO_BYPASS   # v3.7.4: inverted signal — gated off
     # momentum_bypass: scan_trend_gainer validates 1h volume trend separately.
     # Still requires spike ≥ 0.8x — below-average volume (IO: 0.2x) is not a valid entry.
     # super_ratio: ratio ≥ 20x bypasses spike (real whale demand regardless of volume candle)
-    effective_spike_min = 0.8 if momentum_bypass else (1.5 if super_ratio else spike_min)
-    if spike < effective_spike_min:
+    # v3.7.26: trend_bypass gets a LOWER floor (0.5) than momentum (0.8). Measured cause:
+    # with the 0.8 floor, trend_bypass fired only 9 rescues in 18min while low_spike still
+    # blocked 71 tradeable winners — because a multi-hour market-wide melt-up inflates each
+    # coin's own volume average so hard that a coin up +30% reads spike 0.5-0.8, UNDER 0.8.
+    # The 24h change (>=12%) is the real confirmation here, so the candle spike only needs to
+    # prove volume has not collapsed (dead-cat / post-pump). 0.5 = still >=half the recent
+    # average = alive; below that the run is likely already over (high_pos/post_peak catch
+    # the rest downstream). momentum keeps 0.8 (scan_trend_gainer validated volume separately).
+    if momentum_bypass:
+        effective_spike_min = 0.8
+    elif _trend_bypass:
+        effective_spike_min = 0.5
+    elif super_ratio:
+        effective_spike_min = 1.5
+    else:
+        effective_spike_min = spike_min
+    # v3.7.16: `spike` is this candle's volume against its own recent average, which is the
+    # wrong question for a coin grinding up over hours. The steadier the trend, the more it
+    # lifts that average, so an ordinary candle sits near 1.0x and routine variance drops it
+    # under the 0.8 floor — discarding roughly half of scan_trend_gainer's candidates on the
+    # luck of which 5-minute window the scan landed in. The log showed a low_spike rejection
+    # one second after nearly every candidate line, and ON — the largest winner on record at
+    # +200%, scanner="momentum" — came through this same path.
+    # Those scanners already verified volume on the right timeframe (trend_gainer: last 4h
+    # against the 24h hourly average; quiet_buildup: last 3 candles against the prior 3), so
+    # take that measurement in place of the candle.
+    #
+    # v3.7.19: this originally only substituted when the ratio reached 1.0, a number chosen
+    # without evidence, and the diagnostic then showed every real value landing between
+    # 0.82x and 0.98x — so the substitution never once fired and v3.7.16 was dead code.
+    # The reason they cluster there is the catch-22 itself: a coin that ran early lifts its
+    # own 24h hourly average, leaving its later hours reading just under it while volume is
+    # still plainly healthy. MUUB was logged as a candidate at +47.8% and killed one second
+    # later on a ratio of 0.97. The floor that matters is the one scan_trend_gainer already
+    # enforces (0.80 of the daily pace); re-deriving it from a single 5m candle only adds
+    # noise. Keep max() so a genuine spike still counts for more.
+    _mom_ratio = ticker.get("_mom_vol_ratio", 0.0) if momentum_bypass else 0.0
+    _spike_eff = max(spike, _mom_ratio) if _mom_ratio > 0 else spike
+    if _spike_eff < effective_spike_min:
+        # Diagnostic kept from v3.7.15 so the fix above stays measurable: these are the
+        # momentum candidates the gate still drops even after the 1h volume evidence is
+        # taken into account. Logs the candle spike, the ratio its scanner measured, and
+        # what the two combined to — if these cluster just under the floor, the floor is
+        # the next thing to revisit; if they are near zero, the volume really was dead.
+        if momentum_bypass:
+            log.info("MOMENTUM_SPIKE_BLOCK %-12s spike=%.2fx mom_ratio=%.2fx eff=%.2fx "
+                     "< floor=%.2fx  vol24=%.1fM",
+                     sym, spike, _mom_ratio, _spike_eff, effective_spike_min, vol_24h / 1e6)
+        # v3.7.26: log trend candidates STILL dropped after the 0.5 floor. If these cluster
+        # at 0.3-0.5 the floor is still too high for the melt-up; if near zero the volume
+        # really did collapse and the block is correct. Tunes the floor with data, not guesses.
+        elif _trend_bypass:
+            log.info("TREND_SPIKE_BLOCK %-12s change=%.1f%% spike=%.2fx < floor=%.2fx vol24=%.1fM",
+                     sym, change, spike, effective_spike_min, vol_24h / 1e6)
         _rej("low_spike"); return
+
+    # v3.7.25: mark when the broad-run bypass is what carried a candidate past a
+    # spike/move floor it would otherwise have failed, so the path stays measurable
+    # (grep TREND_BYPASS in journalctl, then cross-ref outcomes) exactly like the
+    # momentum path. Only logs true rescues (real candle spike below the normal floor).
+    if _trend_bypass and not momentum_bypass and spike < spike_min:
+        log.info("TREND_BYPASS %-12s change=%.1f%% spike=%.2fx move=%.2f%% vol24=%.1fM",
+                 sym, change, spike, move, vol_24h / 1e6)
 
     # Spike candle must close in upper half — rejects pump-dump wicks
     # Sleeping giant: use candles[-2] (the actual spike candle, already completed)
@@ -2780,7 +3253,11 @@ def _check(sym, ticker, interval, sector_boost=False):
         _upper_wick_ratio = 0.0
     # Bypass when price is actively rising — wick is temporary profit-taking, not distribution
     # SENT/MOVE pattern: previous candle bearish (downtrend), new candle exploding = real reversal
-    if sc_close_pct < 0.50 and move < 2.0:
+    # v3.7.21: momentum_bypass exempt. scan_trend_gainer already confirmed a sustained multi-hour
+    # uptrend (4h volume + bullish 1h candles + not crashed from peak); a single 5m candle closing
+    # in its lower half is an ordinary pullback inside a grind, not distribution. Data: of 18
+    # tradeable coins that rose >=8% in 24h, dump_wick blocked 17 of them, all grinds.
+    if sc_close_pct < 0.50 and move < 2.0 and not momentum_bypass:
         _rej("dump_wick"); return
     # upper_wick_reject check is deferred below (after is_moonshot and volume_explosion are defined)
 
@@ -2853,7 +3330,7 @@ def _check(sym, ticker, interval, sector_boost=False):
         # Volume breakout: Mid/Large = 2.5x spike enough (absolute $ >>> small cap 5x)
         _sg_bypass = (interval == "1m_sg" and spike >= 10.0)
         _vol_breakout = (spike >= _breakout_spike_min and ob_quick >= _breakout_ob_thr and move >= 1.0)
-        if _pre_ratio < 20.0 and not _sg_bypass and not _vol_breakout:
+        if not super_ratio and not _sg_bypass and not _vol_breakout:
             _rej("high_pos"); return
 
     # High position + weak volume = false signal (我踏马来了 pattern)
@@ -2884,6 +3361,14 @@ def _check(sym, ticker, interval, sector_boost=False):
     # Extreme spike alone = real demand even if net is small → lower floor
     if interval == "1m_sg" and spike >= 10.0:
         _abs_net_floor = 1_000.0
+    # v3.7.21: momentum_bypass gets a lower floor, not an exemption. net here is measured over
+    # the last 500 trades, which on a liquid coin is seconds — so a genuine grind (HEI +70%,
+    # BANK +20%) reads a tiny net in that window and gets killed as noise_net. scan_trend_gainer
+    # already validated sustained 4h volume, so the near-zero fake-pump case (CAKE net=$68) it
+    # guards against cannot pass that check anyway. Keep a $1k floor to still block dead flow.
+    # Data: noise_net blocked 16 of 18 tradeable 24h risers.
+    if momentum_bypass:
+        _abs_net_floor = min(_abs_net_floor, 1_000.0)
     if net < _abs_net_floor:
         _rej("noise_net"); return
 
@@ -3151,7 +3636,9 @@ def _check(sym, ticker, interval, sector_boost=False):
             _rej("quality_fail"); return
 
     # Counter-trend: coin rising while BTC declining = independent capital flow (EPIC pattern)
-    _btc_24h = all_t.get("BTCUSDT", {}).get("change", 0.0) if "all_t" in dir() else 0.0
+    # (v3.7.13: removed a dead `_btc_24h` line here — it was guarded by `"all_t" in dir()`,
+    #  which is always False inside a function, so it was permanently 0.0 and never read.
+    #  market_bias already carries the market-wide direction this needs.)
     _counter_trend_main = market_bias < -15 and change > 0.5
     # Bear market fighting bonus: coin rising strongly against BTC decline
     _fighting_bear = (market_bias <= -20 and move >= 5.0
@@ -3222,12 +3709,9 @@ def _check(sym, ticker, interval, sector_boost=False):
     # Moonshots and volume_explosion bypass — spike IS the quality signal; fractal lags the move.
     if _fva_result and not is_moonshot and not volume_explosion:
         _fcf_val = _fva_result["fcf"]
-        # Absolute FCF floor — severe fractal exhaustion loses even with a good score AND
-        # strong order flow. HEI hit SL at FCF 0.45 despite OB 79% + ratio 3.9x + pos 31%.
-        # Historical: NAORIS(0.40 SL), HUMA(0.50 SL). No observed winner had FCF < 0.77.
-        # This closes the gap where score >= 6.0 let very-low-FCF signals bypass fcf_structure.
-        if _fcf_val < 0.50:
-            _rej(f"fcf_exhausted({_fcf_val:.2f})"); return
+        # NOTE: this whole block is dead when _fva is force-disabled (_fva=None) — the real
+        # FCF floor for regular signals lives in the Late FCF Gate below, where _fva_show has
+        # populated _fva_result. Kept here for when _fva is ever re-enabled.
         # Threshold lowered: FCF ≤ 0.65 (was 0.75) — FCF=0.70-0.75 is mediocre but not exhausted.
         # score < 6.0 (was 7.5) — account for FCF+CQ double compression on post-adj score.
         if _fcf_val <= 0.65 and score < 6.0:
@@ -3269,9 +3753,18 @@ def _check(sym, ticker, interval, sector_boost=False):
     # Moonshot FCF Gate: extreme fractal risk blocks even parabolic setups
     # Data: WCT(0.57 SL), HUMA(0.50 SL), NAORIS(0.40 SL) — FCF ≤ 0.60 = always lose
     # FCF ≤ 0.60 means ≥2 negative fractal conditions (1.618 exhaust + 3-wave or noise)
+    #
+    # v3.7.24: floor raised 0.60 → 0.80 after backtest on 56 closed moonshots
+    # (moonshot_filter_test.py). FCF ≤ 0.80 blocks 4 real losers {ADA, BABY, ID,
+    # BAS} while killing only 1 winner = 4:1 — a clean edge. Raising further to
+    # 1.00 blocks NO additional losers but kills a second winner, because the
+    # 0.80–1.00 FCF band was historically PROFITABLE (ROSE, MIRA won there).
+    # This is why MANTRA (FCF 0.98) is NOT caught here: its band is net-positive,
+    # so blocking it would cost more winners than it saves. The QUICK GRAB tag —
+    # not a pre-filter — is the correct guard for that band.
     if _fva_result and is_moonshot:
         _fcf_val = _fva_result["fcf"]
-        if _fcf_val <= 0.60:
+        if _fcf_val <= 0.80:
             _rej(f"moonshot_fib_exhaust({_fcf_val:.2f})"); return
         # Random/anti-persistent market + weak FCF = reversal trap even for moonshots
         # H < 0.55 = random or anti-persistent (no edge) — AIOT H=0.54 SL confirmed
@@ -3421,6 +3914,16 @@ def _check(sym, ticker, interval, sector_boost=False):
         except Exception as _cqe_disp:
             log.debug("CQ display error: %s", _cqe_disp)
 
+    # v3.7.13: recompute the fractal score now that FVA/CQ results actually exist.
+    # It is first computed ~90 lines above, where both are still None, so
+    # _calc_fractal_score short-circuits to a constant 7.0 — meaning the value shown
+    # in Telegram, fed to the AI, and written to signal_history.json was the same
+    # number on every signal ever recorded (a zero-variance, useless column).
+    # DISPLAY/DB/AI ONLY: the three quality gates upstream already ran against the old
+    # constant, so signal behaviour is unchanged. Once this column has real variance we
+    # can decide from data whether those gates are worth re-enabling.
+    _fractal_score = _calc_fractal_score(_fra, _fva_result, _cq_result)
+
     # ── Late FCF Gate (post-display-path) ────────────────────────────────────
     # _fva gate agent is disabled (_fva=None) to prevent score-silencing during explosive moves.
     # But extreme FCF values from _fva_show (display) still indicate near-certain loss.
@@ -3439,6 +3942,12 @@ def _check(sym, ticker, interval, sector_boost=False):
         if (not is_moonshot and volume_explosion
                 and _post_fcf <= 0.42 and not momentum_bypass):
             _rej(f"vol_explosion_fcf_extreme({_post_fcf:.2f})"); return
+        # Regular signals: FCF < 0.50 = severe fractal exhaustion, loses even with strong flow.
+        # HEI hit SL at FCF 0.45 (OB 79% + ratio 3.9x + pos 31%); "B" fired at FCF 0.40. No
+        # observed winner had FCF < 0.77. This is the WORKING location — the same floor in the
+        # pre-display block above is dead code (its gate agent _fva is force-disabled).
+        if (not is_moonshot and not volume_explosion and _post_fcf < 0.50):
+            _rej(f"fcf_exhausted({_post_fcf:.2f})"); return
 
     # ── Entry Verdict — computed before building signal so it shows at top ──
     _fra_res = (_fra.get("resistance") if _fra else None)
@@ -3486,7 +3995,10 @@ def _check(sym, ticker, interval, sector_boost=False):
                        fractal_score=_fractal_score,
                        oi_label=(_oi["label"] if _oi and _oi.get("label") else ""),
                        counter_trend=_counter_trend_main,
-                       verdict=_v_label)
+                       verdict=_v_label,
+                       ls_ratio=(_oi.get("ls_ratio") if _oi else None),
+                       fcf=(_fva_result.get("fcf") if _fva_result else None),
+                       oi_expanding=(_oi.get("expanding") if _oi else None))
     ai_str, ai_blocked = _ai_assess(sym, exchange, tier["name"], "main",
                                     score, ob_spot, ratio, pos24, spike, net, move, funding_label,
                                     fractal_score=_fractal_score,
@@ -3497,7 +4009,9 @@ def _check(sym, ticker, interval, sector_boost=False):
                                     fra_verdict=(_fra.get("verdict") if _fra else None),
                                     fra_res_pct=_fra_res_pct,
                                     verdict_pts=_v_pts,
-                                    is_alpha=_is_alpha_coin)
+                                    is_alpha=_is_alpha_coin,
+                                    volume_explosion=volume_explosion,
+                                    momentum_bypass=momentum_bypass)
     if ai_blocked:
         _rej("ai_block"); return
     msg += ai_str
@@ -3594,15 +4108,22 @@ def _check(sym, ticker, interval, sector_boost=False):
     }
     _scanner_type = ("moonshot" if is_moonshot
                      else "volume_explosion" if volume_explosion
+                     else "quiet_buildup" if ticker.get("_quiet_buildup")
                      else "momentum" if momentum_bypass
                      else "main")
     _db_add(sym, price, exchange, tier["name"], _scanner_type,
             ratio, ob_spot, score, pos24, spike, net, move, funding_label,
             fractal_score=_fractal_score,
             h_value=(_cq_result["H"] if _cq_result else None),
-            oi_delta=(_oi["oi_delta_1h"] if _oi else None),
+            # v3.7.13: only log OI when the fetch actually succeeded — a failed/absent
+            # futures market used to be stored as 0.0, i.e. "flat OI".
+            oi_delta=(_oi["oi_delta_1h"] if (_oi and _oi.get("ok")) else None),
             fra=_fra,
-            is_alpha=_is_alpha_coin)
+            is_alpha=_is_alpha_coin,
+            mkt_cap=ticker.get("mkt_cap", 0.0), chain_lq=ticker.get("chain_lq", 0.0),
+            fcf=(_fva_result.get("fcf") if _fva_result else None),
+            interval=interval,
+            ls_ratio=(_oi.get("ls_ratio") if _oi else None))
     # Record fractal snapshot for self-learning
     if _fractal_agent is not None and _fra and _fra.get("_features"):
         _fractal_agent.record_signal(sym, _fra["_features"])
@@ -4245,6 +4766,7 @@ def scan_supertrend(all_t):
         and s.endswith("USDT")
         and s[:-4] not in STABLECOINS
         and now_ts - alerted.get(s, 0) >= COOLDOWN
+        and not (SPOT_ONLY and t.get("futures_only") and not t.get("binance_alpha"))  # v3.7.12
     ]
     candidates.sort(key=lambda x: -x[1]["vol"])
     candidates = candidates[:350]   # cap API calls
@@ -4926,6 +5448,9 @@ def scan_alpha_explosion(all_t: dict):
     Separate from _check() — simplified signal with on-chain risk warning.
     """
     global _alpha_vol_cache
+    if _cb_is_active():          # v3.7.13: this scanner builds tracking[] directly
+        return                   # instead of going through _check, so it used to keep
+                                 # firing during a circuit-breaker block.
     MAX_SIGNALS = 3
     sent = 0
     now  = time.time()
@@ -5073,6 +5598,16 @@ def scan_alpha_explosion(all_t: dict):
             _log_rejected(sym, price, "alpha_weak_inflow", _rej_extra)
             continue
 
+        # v3.7.2: alpha_explosion paused — this signal passed every quality filter and is
+        # exactly what we used to SEND (and lose on: 11% win, +5.3% avg_peak). Shadow-log it
+        # so _update_rejected_outcomes tracks whether it would_win/would_lose; this is the data
+        # we need to decide if a future filter can revive the path. Re-enable via ALPHA_EXPLOSION_ENABLED.
+        if not ALPHA_EXPLOSION_ENABLED:
+            log.info("ALPHA paused %s — alpha_explosion disabled (11%% win, +5.3%% peak); shadow-logging only",
+                     sym)
+            _log_rejected(sym, price, "alpha_explosion_paused", _rej_extra)
+            continue
+
         _alpha_verdict = "🟢 *Strong Signal* ✅"
 
         # Simple TP/SL for Alpha (no klines, use fixed %%)
@@ -5137,7 +5672,9 @@ def scan_alpha_explosion(all_t: dict):
             f"\n"
             f"🆕 *#{sym_base}* 🔥 · Alpha BSC · Signal #{signal_count}\n"
             f"💰 `${_fp(price)}`  📈 `+{chg:.1f}%` 24h  📍 `{_pos24_pct}%` from bottom {_pos_icon}\n"
-            f"\n"
+            + (f"{_momentum_warning(_ratio, spike_1m, _t_pos24)}"
+               if _momentum_warning(_ratio, spike_1m, _t_pos24) else "")
+            + f"\n"
             f"⚡ Vol surge: `{spike_1m:.1f}x`  ·  📊 Vol: `${vol/1e6:.2f}M`\n"
             + (f"💧 {_liq_power}\n" if _liq_power else "")
             + (f"📊 Ratio: `{_ratio:.1f}x` {_ratio_icon}\n" if _has_flow else "")
@@ -5173,7 +5710,8 @@ def scan_alpha_explosion(all_t: dict):
                 "sig_msg_id": _sig_msg_id, # enables "back to signal" link on milestones
             }
             _db_add(sym, price, "Binance", "Alpha", "alpha_explosion",
-                    spike_1m, 0.5, 5.0, 0.3, spike_1m, 0.0, chg, "Alpha BSC")
+                    spike_1m, 0.5, 5.0, 0.3, spike_1m, 0.0, chg, "Alpha BSC",
+                    mkt_cap=t.get("mkt_cap", 0.0), chain_lq=t.get("chain_lq", 0.0))
             save_state()
             sent += 1
             log.info("scan_alpha_explosion: signal %s chg=%.1f%% vol=%.0f surge=%.1fx",
@@ -5530,7 +6068,13 @@ def scan_weekly_breakout(all_t):
       - 1h flow: ratio >= 1.5x, net > 0, OB >= 0.55
       - 24h cooldown per coin
     """
+    if _cb_is_active():          # v3.7.13: creates tracking[] directly, not via _check
+        return
     now = time.time()
+    # v3.7.13: this was referenced below but never defined anywhere, so every candidate
+    # raised NameError — swallowed by the per-symbol `except Exception` — meaning this
+    # scanner had never fired a single signal. Computed from the live BTC ticker now.
+    _btc_falling_wb = all_t.get("BTCUSDT", {}).get("change", 0.0) < 0
     candidates = [
         (sym, t) for sym, t in all_t.items()
         if t["exchange"] == "Binance"
@@ -5719,7 +6263,12 @@ def scan_deep_value(all_t):
       - 1h flow: net > tier_min*0.5, ratio >= 2.5, spike >= 2.0, OB >= 0.68
       - 24h cooldown per coin
     """
+    if _cb_is_active():          # v3.7.13: creates tracking[] directly, not via _check
+        return
     now = time.time()
+    # v3.7.13: same never-defined-name bug as scan_weekly_breakout — this scanner has
+    # also never produced a signal. See the note there.
+    _btc_falling = all_t.get("BTCUSDT", {}).get("change", 0.0) < 0
     candidates = [
         (sym, t) for sym, t in all_t.items()
         if t["exchange"] == "Binance"
@@ -5993,13 +6542,22 @@ def scan_trend_gainer(all_t: dict):
             # even though the coin IS moving now. The 10%+ 24h change IS the quality signal.
             last3 = klines[-4:-1]  # 3 completed candles before current
             bullish = sum(1 for k in last3 if float(k[4]) > float(k[1]))
-            if bullish < 2 and change < 10.0:
+            # v3.7.13: `change` was an undefined name here. `and` short-circuits, so it
+            # only blew up when bullish < 2 — i.e. exactly the case the >=10% exception
+            # was written to rescue. The NameError was swallowed per-symbol, so every
+            # explosive-breakout coin (SYN/TNSR type) was silently dropped instead.
+            _tg_change = ticker.get("change", 0.0)
+            if bullish < 2 and _tg_change < 10.0:
                 continue  # bearish reversal — skip (only strict for early-stage 3-10%)
 
             # All checks passed — set momentum_signal so _check() bypasses pos24 filters
             _trend_gainer_dedup[sym] = now
             ticker_copy = dict(ticker)
             ticker_copy["momentum_signal"] = True
+            # v3.7.16: hand _check the volume evidence this scanner just verified on the
+            # 1h timeframe. Without it _check re-tests volume on a single 5m candle, which
+            # throws away a sustained trend whenever that one candle happens to be quiet.
+            ticker_copy["_mom_vol_ratio"] = avg_recent / max(avg_vol_1h, 1)
 
             log.info("TREND_GAINER candidate %s chg=%.1f%% pos24=%.0f%% crash=%.1f%% vol_ratio=%.1fx bulls=%d/%d",
                      sym, ticker.get("change", 0), pos24 * 100, crash_from_high,
@@ -6087,10 +6645,12 @@ def scan_quiet_buildup(all_t: dict):
                 continue
             vol_ratio = last3_avg / prior3_avg
 
-            # OR consecutive: each of last 3 hours >= 105% of the prior hour
-            consec = all(vols[-3 + i] >= vols[-4 + i] * 1.05 for i in range(3))
+            # OR consecutive: each of last 3 hours >= 103% of the prior hour
+            consec = all(vols[-3 + i] >= vols[-4 + i] * 1.03 for i in range(3))
 
-            if vol_ratio < 1.35 and not consec:
+            # v3.7.36: escalation bar 1.35 -> 1.25 to catch gentler pre-breakout buildups
+            # (user goal: bring the signal BEFORE the rise, like TIA which built slowly).
+            if vol_ratio < 1.25 and not consec:
                 continue
 
             # Price progress >= 0.5% over last 4 completed candles
@@ -6122,6 +6682,9 @@ def scan_quiet_buildup(all_t: dict):
             _quiet_buildup_dedup[sym] = now
             ticker_copy = dict(ticker)
             ticker_copy["momentum_signal"] = True
+            ticker_copy["_quiet_buildup"] = True   # v3.7.36 — distinct tag so pre-breakout
+                                                   # performance is measurable on its own
+            ticker_copy["_mom_vol_ratio"] = vol_ratio   # v3.7.16 — see scan_trend_gainer
 
             log.info(
                 "QUIET_BUILDUP candidate %s chg=%.1f%% vol_ratio=%.2fx consec=%s bulls=%d pos24=%.0f%% net=%s",
@@ -6172,6 +6735,7 @@ def _mark_report_sent(key: str, report_type: str):
 
 def main():
     global last_fast, last_slow, last_super, last_accum, last_sg, last_sector, last_weekly_swing, last_deep_value, last_trend_gainer, last_quiet_buildup, last_report, last_report_date, last_weekly_date, last_monthly_date, last_alpha
+    global _rej_save_pending, _rej_last_save
     # Error tracking — alert Telegram on repeated loop errors
     _loop_err_count = [0]    # [count] — mutable so inner scope can modify
     _loop_last_err  = [""]   # [last_error_str]
@@ -6273,9 +6837,18 @@ def main():
             # Shadow-track blocked signals in real time (updates in-memory each scan,
             # persists every 5 min). Non-blocking — never break the loop over this.
             try:
-                _rej_dirty = _update_rejected_outcomes(all_t)
-                if _rej_dirty and int(now) % 300 < 35:
-                    _save_rejected_db()
+                # Sticky dirty flag: a change (esp. a one-shot 24h-expiry flip on a coin
+                # that has left all_t) stays pending until an actual save succeeds, so no
+                # resolution is ever lost to a missed save-window (the old modulo gate bug
+                # left Alpha records stuck 'pending' on disk forever). Throttle to 60s.
+                if _update_rejected_outcomes(all_t):
+                    _rej_save_pending = True
+                if _rej_save_pending and (now - _rej_last_save) >= 60:
+                    # Only clear the flag when the write truly succeeded — otherwise the
+                    # pending resolutions stay queued for the next attempt (v3.7.13).
+                    if _save_rejected_db():
+                        _rej_save_pending = False
+                    _rej_last_save = now
             except Exception as _re:
                 log.debug("rejected outcome update: %s", _re)
 
@@ -6334,7 +6907,9 @@ def main():
             global last_alpha
             if now - last_alpha >= ACCUM_SCAN_S:
                 last_alpha = now
-                scan_alpha_explosion(all_t)
+                # v3.7.33: scan_alpha_explosion DELETED — 3-month data: 4.3% win / +7.6%
+                # peak (n=23), worst scanner on both axes with no big-payoff tail. It was
+                # already paused (sent nothing); now it no longer scans at all.
                 _retroactive_peak_update()   # fix timeout records with true historical peak
 
             global last_sg

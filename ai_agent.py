@@ -30,6 +30,30 @@ _FEAT_RANGES = {
     "oi_delta":      (-10.0, 15.0),
 }
 
+# ── Outcome classification ────────────────────────────────────────────────────
+# A record is only a genuine win if it reached +5% AND did not close on a stop.
+# Reading close_reason as well as outcome matters: records written before the
+# peak_then_sl label existed carry outcome="success" together with
+# close_reason="stoploss", so they are reclassified correctly here without having
+# to rewrite signal_history.json. Judging by peak alone made the agent cite coins
+# that stopped out as successful precedents.
+_SL_CLOSED = ("stoploss", "peak_then_sl")
+
+
+def _closed_on_stop(rec: dict) -> bool:
+    return (rec.get("outcome") in _SL_CLOSED
+            or rec.get("close_reason") == "stoploss")
+
+
+def _is_clean_win(rec: dict) -> bool:
+    """Reached +5% peak and survived — no stop-out."""
+    if rec.get("outcome") == "stoploss_recovered":
+        return True          # explicitly recovered above the stop
+    if _closed_on_stop(rec):
+        return False
+    return (rec.get("max_gain_pct") or 0.0) >= 5.0
+
+
 # Feature weights for linear scoring (v2 baseline, updated by training)
 _DEFAULT_WEIGHTS = {
     "ob_spot":  1.5,
@@ -95,11 +119,17 @@ class MafioAgent:
             self._history = []
             return
 
+        # max_gain_pct is a running peak that starts at 0.0 and only ever rises, so a
+        # signal that went straight down records exactly 0.0 — the old `abs(...) >= 1.0`
+        # filter therefore discarded every clean loser as a "no-data zero record".
+        # Keep the guard for genuinely unresolved rows, but never drop a closed one.
+        _RESOLVED = ("stoploss", "timeout", "stoploss_recovered", "success")
         completed = [
             s for s in self._history
             if s.get("outcome", "active") != "active"
             and s.get("max_gain_pct") is not None
-            and abs(s.get("max_gain_pct", 0)) >= 1.0   # exclude no-data zero records
+            and (abs(s.get("max_gain_pct", 0)) >= 1.0
+                 or s.get("outcome") in _RESOLVED)
         ]
 
         if len(completed) < 10:
@@ -109,9 +139,14 @@ class MafioAgent:
         if len(completed) == self._trained_on:
             return
 
-        wins  = [s for s in completed if s.get("max_gain_pct", 0) >= 5
-                 or s.get("outcome") == "stoploss_recovered"]
-        loses = [s for s in completed if s.get("max_gain_pct", 0) < 0]
+        wins  = [s for s in completed if _is_clean_win(s)]
+        # A loser is defined by OUTCOME, not by a negative max_gain_pct — that value can
+        # never be negative (see above), so this list was empty on every retrain, which
+        # left avg_l = 0.0 for every feature and made the learned weights meaningless.
+        # peak_then_sl belongs here: it closed on a stop, whatever peak it printed.
+        loses = [s for s in completed
+                 if not _is_clean_win(s)
+                 and (_closed_on_stop(s) or s.get("outcome") == "timeout")]
 
         def _avg(lst, key):
             vals = [float(s.get(key) or 0) for s in lst if s.get(key) is not None]
@@ -131,21 +166,23 @@ class MafioAgent:
         if self._weights["pos24"] > 0:
             self._weights["pos24"] = -self._weights["pos24"]
 
+        # Win rates below count a stop-out as a loss even when it printed a >=5% peak,
+        # otherwise every scanner's and tier's apparent quality is inflated.
         sc_stats: Dict[str, list] = {}
         for s in completed:
             sc = s.get("scanner", "main")
-            sc_stats.setdefault(sc, []).append(s.get("max_gain_pct", 0))
+            sc_stats.setdefault(sc, []).append((s.get("max_gain_pct") or 0.0, _is_clean_win(s)))
         for sc, vals in sc_stats.items():
-            win_rate = sum(1 for v in vals if v >= 5) / len(vals)
-            avg_gain = sum(vals) / len(vals)
+            win_rate = sum(1 for _, w in vals if w) / len(vals)
+            avg_gain = sum(g for g, _ in vals) / len(vals)
             self._scanner_adj[sc] = round((win_rate - 0.50) * 40 + (avg_gain / 10), 1)
 
         tier_stats: Dict[str, list] = {}
         for s in completed:
             tier = s.get("tier", "Unknown")
-            tier_stats.setdefault(tier, []).append(s.get("max_gain_pct", 0))
+            tier_stats.setdefault(tier, []).append(_is_clean_win(s))
         for tier, vals in tier_stats.items():
-            win_rate = sum(1 for v in vals if v >= 5) / len(vals)
+            win_rate = sum(1 for w in vals if w) / len(vals)
             self._tier_adj[tier] = round((win_rate - 0.50) * 30, 1)
 
         self._trained_on   = len(completed)
@@ -176,7 +213,13 @@ class MafioAgent:
         return (float(val) - mn) / rng if rng > 0 else 0.5
 
     def _distance(self, a: dict, b: dict) -> float:
-        """Euclidean distance in normalized feature space."""
+        """Euclidean distance in normalized feature space, plus a RECENCY penalty on
+        b (the historical candidate). v3.7.35: without it, an analog from 5+ months
+        ago — a different market regime — ranked as 'similar' with the same weight as
+        yesterday's, so the AI's confidence and its 🔍 references leaned on stale data.
+        Old signals are not excluded (keeps the sample robust), only pushed down: a
+        candidate gains up to +0.35 of distance as it ages toward ~120 days, so recent
+        analogs from the current regime surface first. Missing timestamp = treat as old."""
         total = 0.0
         count = 0
         for feat in _FEAT_RANGES:
@@ -190,13 +233,21 @@ class MafioAgent:
                 count += 1
             except (TypeError, ValueError):
                 continue
-        return math.sqrt(total / count) if count > 0 else 1.0
+        base = math.sqrt(total / count) if count > 0 else 1.0
+        ts = b.get("timestamp")
+        try:
+            age_days = (time.time() - float(ts)) / 86400.0 if ts else 999.0
+        except (TypeError, ValueError):
+            age_days = 999.0
+        return base + min(max(age_days, 0.0) / 120.0, 1.0) * 0.35
 
     def _find_similar(self, sig: dict, n: int = 3) -> List[dict]:
         """Return n completed signals most similar to sig by feature distance.
         Prefers same exchange — Binance signals only match Binance history.
+        Separates Spot vs Alpha — Alpha history only matches Alpha signals.
         Deduplicates by sym — only the closest signal per coin is kept."""
         sig_exchange = sig.get("exchange")
+        sig_is_alpha = sig.get("is_alpha", False)
 
         def _base_filter(s):
             return (
@@ -205,6 +256,10 @@ class MafioAgent:
                 and abs(s.get("max_gain_pct", 0)) >= 1.0
                 and s.get("sym") != sig.get("sym")
             )
+
+        def _alpha_match(s):
+            """Spot signals compare only with Spot history, Alpha with Alpha."""
+            return s.get("is_alpha", False) == sig_is_alpha
 
         def _dedup_by_sym(ranked: list) -> list:
             """Keep only the closest (first) entry per sym."""
@@ -217,15 +272,18 @@ class MafioAgent:
                     result.append(s)
             return result
 
-        # Try same-exchange pool first
+        # Try same-exchange + same-type pool first
         if sig_exchange:
-            same_ex = [s for s in self._history if _base_filter(s) and s.get("exchange") == sig_exchange]
+            same_ex = [s for s in self._history if _base_filter(s) and s.get("exchange") == sig_exchange and _alpha_match(s)]
             if len(same_ex) >= 1:
                 ranked = sorted(same_ex, key=lambda s: self._distance(sig, s))
                 return _dedup_by_sym(ranked)[:n]
 
-        # Fallback: all exchanges (e.g. MEXC signal or empty same-exchange history)
-        candidates = [s for s in self._history if _base_filter(s)]
+        # Fallback: all exchanges, same type (e.g. MEXC signal or empty same-exchange history)
+        candidates = [s for s in self._history if _base_filter(s) and _alpha_match(s)]
+        if not candidates:
+            # Last resort: ignore type separation
+            candidates = [s for s in self._history if _base_filter(s)]
         if not candidates:
             return []
         ranked = sorted(candidates, key=lambda s: self._distance(sig, s))
@@ -240,7 +298,7 @@ class MafioAgent:
         if not similar:
             return 0.0, ""
 
-        wins     = sum(1 for s in similar if s.get("max_gain_pct", 0) >= 5)
+        wins     = sum(1 for s in similar if _is_clean_win(s))
         win_prob = wins / len(similar) * 100
 
         parts = []
@@ -249,7 +307,17 @@ class MafioAgent:
             dd   = s.get("max_drawdown_pct")   # None for old records without retro update
             sym  = s.get("sym", "?").replace("USDT", "")
             sign = "+" if peak >= 0 else ""
-            icon = "✅" if peak >= 5 else ("❌" if peak < 0 else "⚠️")
+            # 🛑 = printed a real peak but still closed on a stop. Previously these
+            # showed ✅, so a precedent that lost money read as a success. A coin that
+            # never rose and then stopped out stays a plain ❌.
+            if _is_clean_win(s):
+                icon = "✅"
+            elif _closed_on_stop(s) and peak >= 5:
+                icon = "🛑"
+            elif _closed_on_stop(s) or peak < 0:
+                icon = "❌"
+            else:
+                icon = "⚠️"
             if dd is not None and dd < -3.0:
                 # Show drawdown only if meaningful (> -3%)
                 parts.append(f"{sym} ▲{sign}{peak:.0f}% ▼{dd:.0f}% {icon}")

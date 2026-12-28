@@ -1,0 +1,45 @@
+[
+ {
+  "id": 1,
+  "date": "2026-07-23 19:39",
+  "coin": "BTC",
+  "model": "weave",
+  "dir": "long",
+  "entry": 62000.0,
+  "target": 68000.0,
+  "stop": 60500.0,
+  "rr": 4.0,
+  "status": "closed",
+  "outcome": "expired",
+  "note": "first-weave",
+  "closed": "2026-07-23 19:42"
+ },
+ {
+  "id": 2,
+  "date": "2026-07-24 14:22",
+  "coin": "RAY",
+  "model": "1to1",
+  "dir": "long",
+  "entry": 0.5532,
+  "target": 0.6912,
+  "stop": 0.54,
+  "rr": 10.45,
+  "status": "open",
+  "outcome": null,
+  "note": "down-wave-buy-low"
+ },
+ {
+  "id": 3,
+  "date": "2026-07-24 14:22",
+  "coin": "ZAMA",
+  "model": "1to1",
+  "dir": "long",
+  "entry": 0.045,
+  "target": 0.0557,
+  "stop": 0.04,
+  "rr": 2.14,
+  "status": "open",
+  "outcome": null,
+  "note": "down-wave-buy-low"
+ }
+]
